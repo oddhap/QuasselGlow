@@ -28,9 +28,9 @@ binary_source="$release_root/QuasselGlow"
 install_root="${XDG_DATA_HOME:-$HOME/.local/share}"
 app_root="$HOME/.local/opt/QuasselGlow"
 desktop_target_dir="$install_root/applications"
-icon_target_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/128x128/apps"
+icon_target_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 desktop_target="$desktop_target_dir/quasselglow.desktop"
-icon_target="$icon_target_dir/quasselglow.png"
+icon_target="$icon_target_dir/quasselglow.svg"
 binary_target="$app_root/QuasselGlow"
 
 export PATH="${DOTNET_ROOT:-$HOME/.dotnet}:$PATH"
@@ -58,7 +58,7 @@ dotnet publish "$project_path" \
 mkdir -p "$app_root" "$desktop_target_dir" "$icon_target_dir"
 
 install -m 755 "$binary_source" "$binary_target"
-install -m 644 "$repo_root/src/QuasselGlow/Assets/Icons/icon_128.png" "$icon_target"
+install -m 644 "$repo_root/src/QuasselGlow/Assets/Icons/icon_linux.svg" "$icon_target"
 
 cat > "$desktop_target" <<EOF
 [Desktop Entry]
@@ -71,6 +71,7 @@ Icon=$icon_target
 Terminal=false
 Categories=Network;Chat;InstantMessaging;
 StartupNotify=true
+StartupWMClass=QuasselGlow
 EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then
