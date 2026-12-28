@@ -68,7 +68,7 @@ jobs:
           clang -fobjc-arc tools/mac_check.m native/qg_mac.m -framework Foundation -framework Security \
             -framework CoreText -framework CoreGraphics -framework UserNotifications -o build/mac_check
           openssl s_client -connect github.com:443 -servername github.com -showcerts </dev/null 2>/dev/null |
-            awk '/BEGIN CERT/{n++} n{print > ("build/chain" n ".pem")} /END CERT/{close("build/chain" n ".pem")}'
+            awk '/BEGIN CERT/{n++; on=1} on{print > ("build/chain" n ".pem")} /END CERT/{on=0}'
           for f in build/chain*.pem; do openssl x509 -in "$f" -outform der -out "${f%.pem}.der"; done
           build/mac_check github.com build/chain*.der
           python3 tools/smoke.py "$PWD/build/dmg/Quassel Glow.app/Contents/MacOS/quasselglow" build/shots
