@@ -86,3 +86,27 @@ test "mentions and private messages call, others do not" {
     a.session.add_line(m, true)
     assert a.session.calls.len() == 2
 }
+
+test "the lists open at the choice, move within their ends and choose" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.settings_open = true
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    a.open_drop(.Language)
+    assert a.drop is .Some(_)
+    a.move_drop(1000)
+    assert a.drop_at == LANGUAGE_COUNT - 1
+    assert a.drop_list.offset() + ui.engine.units(a.drop_h(.Language)) == ui.engine.units(LANGUAGE_COUNT.to_f32() * DROP_ROW)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    a.move_drop(-1000)
+    assert a.drop_at == 0 && a.drop_list.offset() == 0
+    a.move_drop(19)
+    a.choose(19)
+    assert a.drop is .None && a.taste.language == "nb" && a.words[W_CLOSE] == "Lukk" && a.settings_open
+    a.open_drop(.Mode)
+    a.choose(1)
+    a.open_drop(.Theme)
+    a.choose(4)
+    assert a.taste.dark && a.taste.theme == 4 && a.taste_rev == 3
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+}

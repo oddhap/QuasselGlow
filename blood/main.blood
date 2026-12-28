@@ -25,6 +25,10 @@ pub enum Win { Main, Talk(u64) }
 @derive(Copy, Eq)
 pub enum Act { MarkRead, Rejoin, Leave, Whois, CloseChat, Op, Deop, Voice, Devoice, Kick, Ban, KickBan }
 
+/// The drop-down lists in the settings.
+@derive(Copy, Eq)
+pub enum Pick { Theme, Mode, Language }
+
 /// An open context menu, for a buffer, or for a user of the current channel when `nick` is set.
 pub struct Menu {
     pub x: f32
@@ -59,9 +63,12 @@ pub enum Msg {
     Settings
     Edit
     Dismiss
-    Dark(bool)
-    Theme(u64)
-    Language(u64)
+    /// Opens a drop-down list, moves in it, chooses a row, or the row the keyboard is at.
+    Drop(quasselglow.Pick)
+    DropMove(i64)
+    DropWheel(f32)
+    DropPick(u64)
+    DropEnter
     Notify
     BufferMenu(i64, f32, f32)
     UserMenu(str, f32, f32)
@@ -145,6 +152,10 @@ pub struct App {
     pub cell: f32 = 8.43
     pub show_users: bool = true
     pub settings_open: bool = false
+    /// The open drop-down list, the row the keyboard is at, and how far it is scrolled.
+    pub drop: Option<quasselglow.Pick> = .None
+    pub drop_at: u64 = 0
+    pub drop_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 64.0)
     pub edit_open: bool = false
     pub zone: i64 = 0
 }
@@ -171,6 +182,50 @@ pub fn App.t(a: quasselglow.App, word: u64) -> str { a.words[word].clone() }
 pub fn App.set_language(mut a: quasselglow.App, language: u64) {
     a.language = language
     a.words = quasselglow.words_in(language)
+}
+
+/// How many rows a drop-down list has, and which is chosen.
+pub fn App.options(a: quasselglow.App, pick: quasselglow.Pick) -> (u64, u64) {
+    match pick {
+        .Theme => (THEME_COUNT, a.taste.theme)
+        .Mode => (2, if a.taste.dark { 1 } else { 0 })
+        .Language => (LANGUAGE_COUNT, a.language)
+    }
+}
+
+/// Opens a list with the chosen row in the middle.
+pub fn App.open_drop(mut a: quasselglow.App, pick: quasselglow.Pick) {
+    let (n, at) = a.options(pick)
+    let view = a.drop_h(pick)
+    let list = ui.VList.from(n, 0, Vec.filled<i64>(n, ui.engine.units(DROP_ROW)), Vec.filled<bool>(n, false), view, 64.0)
+    let _ = list.scroll_by(at.to_f32() * DROP_ROW - (view - DROP_ROW) / 2.0)
+    a.drop = .Some(pick)
+    a.drop_at = at
+    a.drop_list = move list
+}
+
+/// Moves the keyboard's row, bringing it into view.
+pub fn App.move_drop(mut a: quasselglow.App, by: i64) {
+    let pick = match a.drop { .Some(p) => p, .None => return }
+    let (n, _chosen) = a.options(pick)
+    let at = std.num.max(std.num.min(a.drop_at.to_i64() + by, n.to_i64() - 1), 0).to_u64()
+    let view = a.drop_h(pick)
+    a.drop_at = at
+    let top = ui.engine.units(at.to_f32() * DROP_ROW)
+    let low = ui.engine.units((at + 1).to_f32() * DROP_ROW - view)
+    if a.drop_list.offset() > top { let _ = a.drop_list.scroll_to(top) }
+    if a.drop_list.offset() < low { let _ = a.drop_list.scroll_to(low) }
+}
+
+pub fn App.choose(mut a: quasselglow.App, i: u64) {
+    let pick = match a.drop { .Some(p) => p, .None => return }
+    a.drop = .None
+    match pick {
+        .Theme => a.taste.theme = i
+        .Mode => a.taste.dark = i == 1
+        .Language => { a.taste.language = quasselglow.language_code(i); a.set_language(i) }
+    }
+    a.taste_rev += 1
 }
 
 /// Lays the current buffer out from scratch: after switching, resizing, or a backlog.
@@ -596,12 +651,14 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .End => a.log.to_end()
         .People(dy) => { let _ = a.people.scroll_by(dy) }
         .Users => { a.show_users = !a.show_users; a.relayout() }
-        .Settings => { a.settings_open = !a.settings_open; a.edit_open = false }
+        .Settings => { a.settings_open = !a.settings_open; a.edit_open = false; a.drop = .None }
         .Edit => { a.edit_open = !a.edit_open; a.settings_open = false }
-        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else { a.settings_open = false; a.edit_open = false } }
-        .Dark(on) => { a.taste.dark = on; a.taste_rev += 1 }
-        .Theme(i) => { a.taste.theme = i; a.taste_rev += 1 }
-        .Language(i) => { a.taste.language = quasselglow.language_code(i); a.set_language(i); a.taste_rev += 1 }
+        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else if a.drop is .Some(_) { a.drop = .None } else { a.settings_open = false; a.edit_open = false } }
+        .Drop(pick) => a.open_drop(pick)
+        .DropMove(by) => a.move_drop(by)
+        .DropWheel(dy) => { let _ = a.drop_list.scroll_by(dy) }
+        .DropPick(i) => a.choose(i)
+        .DropEnter => a.choose(a.drop_at)
         .Notify => { a.taste.notify = !a.taste.notify; a.taste_rev += 1 }
         .BufferMenu(id, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: id })
         .UserMenu(nick, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: a.current, nick: move nick })

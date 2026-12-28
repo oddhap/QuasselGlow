@@ -395,6 +395,8 @@ priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
     }
 }
 
+priv const DRAWER_HEAD: f32 = 44.0
+
 /// A panel over the window, `left` or `right` aligned under the top cards; a click outside closes it.
 priv fn drawer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, width: f32, title: str, below: str, body: |mut ui.View<quasselglow.Msg>| -> ()) {
     v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x0F172A, if k.dark { 0.45 } else { 0.18 })) }) }) { mut v =>
@@ -404,7 +406,7 @@ priv fn drawer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselgl
         v.decorative()
         v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: EDGE + TOP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("panel", ui.Box { w: .Fixed(width), gap: 14.0, style: v.style(ui.Style { overlay: true, radius: 22.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, clip_children: false, ..card(k, 18.0, 18.0) }) }) { mut v =>
-                v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(DRAWER_HEAD), align: .Center, gap: 10.0 }) { mut v =>
                     v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                         v.text("title", title, v.style(ink(k.ink, 18.0, FACE_SEMI)))
                         v.text("below", below, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
@@ -422,60 +424,132 @@ priv fn App.theme_text(a: quasselglow.App) -> str {
     "${a.words[quasselglow.theme_word(a.taste.theme)]} / ${a.words[if a.taste.dark { W_THEME_MODE_DARK } else { W_THEME_MODE_LIGHT }]}"
 }
 
-/// One of several choices, of which one is on.
-priv fn option_style(k: quasselglow.Look, on: bool, face: u8) -> ui.Style {
-    if on { return ui.Style { text_align: .Some(.Center), pad: ui.Insets.xy(8.0, 6.0), font: font(13.0, face), ..pill(k) } }
-    ui.Style { text_align: .Some(.Center), pad: ui.Insets.xy(8.0, 6.0), bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), color: .Some(rgb(k.ink)), hover_bg: .Some(rgb(k.prefix)), font: font(13.0, face), ..pill(k) }
-}
-
 /// The face that can write the name of `language`, whatever language the window is in.
 priv fn name_face(language: u64) -> u8 {
     match quasselglow.language_code(language) { "ja" => FACE_CJK, "ko" => FACE_CJK, "zh_CN" => FACE_CJK, "hi" => FACE_DEVA, "mr" => FACE_DEVA, "pa" => FACE_GURU, _ => FACE_TEXT }
 }
 
-priv const SETTINGS_W: f32 = 480.0
+const SETTINGS_W: f32 = 440.0
+const DROP_H: f32 = 36.0
+const DROP_ROW: f32 = 32.0
+priv const MODE_W: f32 = 132.0
+
+/// Where a drop-down is in the window, and how wide.
+priv fn App.drop_place(a: quasselglow.App, pick: quasselglow.Pick) -> (f32, f32, f32) {
+    let label = std.num.max(a.widths.text(a.words[W_THEME_LABEL], true), a.widths.text(a.words[W_LANGUAGE_LABEL], true)) + 14.0
+    let left = EDGE + 19.0 + label
+    let room = SETTINGS_W - 38.0 - label
+    let top = EDGE + TOP_H + 4.0 + 19.0 + DRAWER_HEAD + 14.0
+    match pick {
+        .Theme => (left, top, room - MODE_W - 12.0)
+        .Mode => (left + room - MODE_W, top, MODE_W)
+        .Language => (left, top + DROP_H + 10.0, room)
+    }
+}
+
+/// The height of an open list: all of it if it is short, otherwise ending in half a row to show
+/// that there is more.
+fn App.drop_h(a: quasselglow.App, pick: quasselglow.Pick) -> f32 {
+    let (n, _at) = a.options(pick)
+    let (_x, y, _w) = a.drop_place(pick)
+    let all = n.to_f32() * DROP_ROW
+    if all <= 9.5 * DROP_ROW { all } else { std.num.min(9.5 * DROP_ROW, a.h - y - DROP_H - 30.0) }
+}
+
+/// What row `i` of a list says, with a theme's colours before its name.
+priv fn draw_option(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, pick: quasselglow.Pick, i: u64, room: f32, color: u32) {
+    if pick == .Theme {
+        let look = quasselglow.look(i, a.taste.dark)
+        v.row("swatch", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(look.shell)), border: .Some(rgb(look.edge)), border_w: 1.0, radius: 9.0 }) }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(rgb(look.accent)), radius: 4.5 }) })
+        }
+    }
+    let text = match pick {
+        .Theme => fit(a, a.words[quasselglow.theme_word(i)], room - 26.0)
+        .Mode => fit(a, a.words[if i == 1 { W_THEME_MODE_DARK } else { W_THEME_MODE_LIGHT }], room)
+        .Language => quasselglow.language_name(i)
+    }
+    let face = if pick == .Language { name_face(i) } else { FACE_TEXT }
+    v.text_box("name", text, .Fill, .Hug, v.style(ink(color, 14.0, face)))
+}
+
+/// A closed drop-down: the chosen value and an arrow.
+priv fn draw_drop(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, pick: quasselglow.Pick) {
+    let (_x, _y, w) = a.drop_place(pick)
+    let (_n, at) = a.options(pick)
+    let open = if a.drop is .Some(p) { p == pick } else { false }
+    let look = v.style(ui.Style { bg: .Some(rgb(k.panel)), hover_bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(if open { k.accent } else { k.edge })), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 0.0) })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(DROP_H), align: .Center, gap: 8.0, style: look }) { mut v =>
+        draw_option(a, k, mut v, pick, at, w - 46.0, k.ink)
+        v.text_box("arrow", "▾", .Fixed(12.0), .Hug, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
+    }
+    v.on_click(.Drop(pick))
+    v.on_key(.Down, ui.Mods {}, .Drop(pick))
+}
+
+/// The open list under its drop-down.
+priv fn draw_drop_list(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, pick: quasselglow.Pick) {
+    let (left, y, w) = a.drop_place(pick)
+    let (_n, chosen) = a.options(pick)
+    let view = a.drop_h(pick)
+    let at = a.drop_list.shown()
+    v.stack("drop", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Up, ui.Mods {}, .DropMove(-1))
+        v.key(.Down, ui.Mods {}, .DropMove(1))
+        v.key(.PageUp, ui.Mods {}, .DropMove(-8))
+        v.key(.PageDown, ui.Mods {}, .DropMove(8))
+        v.key(.Home, ui.Mods {}, .DropMove(-1000))
+        v.key(.End, ui.Mods {}, .DropMove(1000))
+        v.key(.Enter, ui.Mods {}, .DropEnter)
+        v.key(.Space, ui.Mods {}, .DropEnter)
+        v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move e => match e.kind { .Down { .. } => .Send(.Dismiss), _ => .Pass } }
+        v.decorative()
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: y + DROP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("box", ui.Box { w: .Fixed(w), style: v.style(ui.Style { overlay: true, radius: 10.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, ..card(k, 5.0, 5.0) }) }) { mut v =>
+                let idle = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), radius: 6.0, hover_bg: .Some(rgb(k.prefix)) })
+                let here = v.style(ui.Style { pad: ui.Insets.xy(8.0, 0.0), radius: 6.0, bg: .Some(rgb(k.sky)) })
+                v.list("rows", ui.Box { h: .Fixed(view) }, at) { mut v =>
+                    for i in at.first..at.end {
+                        v.row_ix(i, ui.Box { h: .Fixed(DROP_ROW), align: .Center, gap: 8.0, style: if i == a.drop_at { here } else { idle } }) { mut v =>
+                            draw_option(a, k, mut v, pick, i, w - 46.0, if i == chosen { k.accent } else { k.ink })
+                            if i == chosen { v.text_box("tick", "✓", .Fixed(14.0), .Hug, v.style(ink(k.accent, 13.0, FACE_BOLD))) }
+                        }
+                        v.on_click(.DropPick(i))
+                        v.describe_radio(i == chosen)
+                    }
+                }
+                v.on_input { move e =>
+                    match e.kind {
+                        .Wheel { dy, precise, .. } => .Send(.DropWheel(if precise { dy } else { dy * 2.5 }))
+                        _ => .Pass
+                    }
+                }
+            }
+        }
+    }
+}
 
 priv fn draw_settings(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     drawer(a, k, mut v, EDGE, SETTINGS_W, a.t(W_SETTINGS), a.theme_text()) { mut v =>
-        let title = v.style(ink(k.ink_soft, 14.0, FACE_SEMI))
-        let cell = (SETTINGS_W - 38.0 - 14.0 - 16.0) / 3.0
-        v.scroll("all", ui.Box { h: .Fixed(std.num.min(a.h - EDGE - TOP_H - 130.0, 620.0)), gap: 12.0, pad: ui.Insets { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            v.row("mode", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                v.text_box("name", a.t(W_THEME_MODE_LABEL), .Fill, .Hug, title)
-                v.button_box("light", a.t(W_THEME_MODE_LIGHT), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, !a.taste.dark, FACE_TEXT)), .Dark(false))
-                v.describe_radio(!a.taste.dark)
-                v.button_box("dark", a.t(W_THEME_MODE_DARK), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, a.taste.dark, FACE_TEXT)), .Dark(true))
-                v.describe_radio(a.taste.dark)
+        let soft = v.style(ink(k.ink_soft, 14.0, FACE_TEXT))
+        v.col("lists", ui.Box { gap: 10.0 }) { mut v =>
+            v.row("look", ui.Box { h: .Fixed(DROP_H), align: .Center, gap: 12.0 }) { mut v =>
+                let (left, _y, _w) = a.drop_place(.Theme)
+                v.text_box("name", a.t(W_THEME_LABEL), .Fixed(left - EDGE - 31.0), .Hug, soft)
+                draw_drop(a, k, mut v, "theme", .Theme)
+                draw_drop(a, k, mut v, "mode", .Mode)
             }
-            v.text("themes", a.t(W_THEME_LABEL), title)
-            for r in 0..(THEME_COUNT + 2) / 3 {
-                v.row("t${r}", ui.Box { gap: 8.0 }) { mut v =>
-                    for i in r * 3..std.num.min(r * 3 + 3, THEME_COUNT) {
-                        let look = quasselglow.look(i, a.taste.dark)
-                        let on = i == a.taste.theme
-                        v.row("p${i}", ui.Box { w: .Fixed(cell), h: .Fixed(34.0), align: .Center, gap: 7.0, style: v.style(option_style(k, on, FACE_TEXT)) }) { mut v =>
-                            // The theme's own panel, with its accent inside.
-                            v.row("swatch", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(look.shell)), border: .Some(rgb(look.edge)), border_w: 1.0, radius: 9.0 }) }) { mut v =>
-                                v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(rgb(look.accent)), radius: 4.5 }) })
-                            }
-                            v.text("name", fit(a, a.words[quasselglow.theme_word(i)], cell - 44.0), v.style(ink(if on { k.accent } else { k.ink }, 13.0, FACE_TEXT)))
-                        }
-                        v.on_click(.Theme(i))
-                        v.describe_radio(on)
-                    }
-                }
+            v.row("speech", ui.Box { h: .Fixed(DROP_H), align: .Center, gap: 12.0 }) { mut v =>
+                let (left, _y, _w) = a.drop_place(.Language)
+                v.text_box("name", a.t(W_LANGUAGE_LABEL), .Fixed(left - EDGE - 31.0), .Hug, soft)
+                draw_drop(a, k, mut v, "language", .Language)
             }
-            v.text("notes", a.t(W_NOTIFICATIONS), title)
+        }
+        v.col("notes", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("title", a.t(W_NOTIFICATIONS), soft)
             choice(k, mut v, "notify", a.t(W_NOTIFY_HINT), a.taste.notify, .Notify)
-            v.text("languages", a.t(W_LANGUAGE_LABEL), title)
-            for r in 0..(LANGUAGE_COUNT + 2) / 3 {
-                v.row("l${r}", ui.Box { gap: 8.0 }) { mut v =>
-                    for i in r * 3..std.num.min(r * 3 + 3, LANGUAGE_COUNT) {
-                        v.button_box("g${i}", quasselglow.language_name(i), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, i == a.language, name_face(i))), .Language(i))
-                        v.describe_radio(i == a.language)
-                    }
-                }
-            }
         }
     }
 }
@@ -553,7 +627,10 @@ pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
             }
             draw_composer(a, k, mut v)
         }
-        if a.settings_open { draw_settings(a, k, mut v) }
+        if a.settings_open {
+            draw_settings(a, k, mut v)
+            if a.drop is .Some(pick) { draw_drop_list(a, k, mut v, pick) }
+        }
         if a.edit_open { draw_editor(a, k, mut v) }
         if a.menu is .Some(m) { draw_menu(a, k, mut v, m) }
     }
