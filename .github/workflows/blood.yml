@@ -1,9 +1,6 @@
-# Builds, tests and packs the Blood client in blood/. The packages are under the run's Artifacts.
+# Builds, tests and packs the Blood client in blood/. The packages are under the run's Artifacts. Started by hand only.
 name: Blood client
 on:
-  push:
-    branches: ["blood-*"]
-    paths: ["blood/**", ".github/workflows/blood.yml"]
   workflow_dispatch:
 permissions:
   contents: read
