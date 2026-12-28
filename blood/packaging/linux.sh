@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs build/quasselglow as a .deb and a .tar.gz in dist/. Needs WGPU_DIR; see toolchain.sh.
+# Packs build/quasselglow as a .deb and a .tar.gz in dist/. Needs patchelf and WGPU_DIR; see toolchain.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)"
@@ -7,6 +7,7 @@ arch="$(dpkg --print-architecture)"
 root="$PWD/build/package"; rm -rf "$root"; mkdir -p dist "$root"
 app=quasselglow-blood
 install -Dm755 build/quasselglow "$root/usr/bin/$app"
+patchelf --set-rpath "\$ORIGIN/../lib/$app" "$root/usr/bin/$app"
 install -Dm644 "$WGPU_DIR/lib/libwgpu_native.so" "$root/usr/lib/$app/libwgpu_native.so"
 strip --strip-unneeded "$root/usr/lib/$app/libwgpu_native.so"
 install -Dm644 "packaging/$app.desktop" "$root/usr/share/applications/$app.desktop"

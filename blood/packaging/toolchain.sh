@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches the pinned Blood compiler, and on Linux wgpu-native, into the folder $1, and checks both
-# against their known checksums. Prints the lines a GitHub Actions job adds to its environment.
+# against their known checksums. wgpu-native is installed in /usr/local. Prints the lines a GitHub Actions job adds to its environment.
 set -euo pipefail
 into="$1"; mkdir -p "$into"; into="$(cd "$into" && pwd)"
 get() { # url sha256 file
@@ -19,12 +19,10 @@ echo "BLOOD_HOME_DIR=$(dirname "$(find "$into/blood" -name blood -type f | head 
 if [ -n "$gpu" ]; then
     get "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-$gpu-release.zip" "$gpu_sum" wgpu.zip
     mkdir -p "$into/wgpu" && unzip -qo "$into/wgpu.zip" -d "$into/wgpu"
-    # Blood passes only its own flags to clang. The library is looked for beside the app.
-    cat > "$into/cc" <<CC
-#!/bin/sh
-exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$into/wgpu/include" -L"$into/wgpu/lib" -Wl,-rpath,'\$ORIGIN/../lib/quasselglow-blood' "\$@"
-CC
-    chmod +x "$into/cc"
-    echo "BLOOD_CC=$into/cc"
+    # Blood takes headers from the system's own folders only.
+    sudo cp -R "$into/wgpu/include/webgpu" /usr/local/include/
+    sudo cp "$into/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+    sudo ldconfig
+    echo "BLOOD_CC=clang-19"
     echo "WGPU_DIR=$into/wgpu"
 fi
