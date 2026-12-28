@@ -25,10 +25,64 @@ test "both themes draw, with either panel open" {
     let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
     let sh = ui.FakeShell {}
     for dark in [false, true] {
-        a.dark = dark
+        a.taste.dark = dark
         a.settings_open = dark
         a.edit_open = !dark
         let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
         assert w.slab.v.decl.len() > 100
     }
+}
+
+test "every theme and language draws, with settings and menus open" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(20)
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    for i in 0..LANGUAGE_COUNT {
+        a.taste.theme = i % THEME_COUNT
+        a.taste.dark = i % 2 == 0
+        a.set_language(i)
+        a.settings_open = i % 3 == 0
+        a.menu = if i % 3 == 1 { .Some(quasselglow.Menu { x: 1270.0, y: 810.0, buffer: 1, nick: "ola" }) } else if i % 3 == 2 { .Some(quasselglow.Menu { x: 50.0, y: 300.0, buffer: 3, sure: .Some(.CloseChat) }) } else { .None }
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+        assert w.slab.v.decl.len() > 100
+    }
+}
+
+test "a channel being left is gone until we join again" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(5)
+    a.session.leave(1)
+    assert a.session.buffer_at(2) is .None
+    let m = a.session.buffers[0].lines[0].clone()
+    m.buffer = quasselglow.qt.BufferInfo { id: 2, network: 1, kind: 2, group: 0, name: "#blood" }
+    m.id = 100
+    a.session.add_line(m, true)
+    assert a.session.buffer_at(2) is .None
+    let before = a.session.out.len()
+    m.kind = 64
+    m.flags = 1
+    a.session.add_line(m, true)
+    assert a.session.buffer_at(2) is .None && a.session.out.len() > before
+    m.kind = 32
+    a.session.add_line(m, true)
+    assert a.session.buffer_at(2) is .Some(_)
+}
+
+test "mentions and private messages call, others do not" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(5)
+    assert a.session.calling() == 2
+    let m = a.session.buffers[0].lines[1].clone()
+    for (id, flags, want) in [(101i64, 0u8, 0u64), (102i64, 2u8, 1u64), (103i64, 0x22u8, 1u64), (104i64, 3u8, 1u64)] {
+        m.id = id
+        m.flags = flags
+        a.session.add_line(m, true)
+        assert a.session.calls.len() == want
+    }
+    m.id = 105
+    m.flags = 0
+    m.buffer = a.session.buffers[2].info.clone()
+    a.session.add_line(m, true)
+    assert a.session.calls.len() == 2
 }

@@ -1,0 +1,104 @@
+/// The colour themes. Written by tools/catalog from the C# app's AppThemeCatalog; do not edit.
+namespace quasselglow
+
+pub const THEME_COUNT: u64 = 21
+
+pub fn theme_key(theme: u64) -> str {
+    match theme {
+        1 => "macos"
+        2 => "windows7"
+        3 => "windows10"
+        4 => "windows11"
+        5 => "ubuntu"
+        6 => "cobalt"
+        7 => "slate"
+        8 => "frost"
+        9 => "aubergine"
+        10 => "tide"
+        11 => "ember"
+        12 => "aurora"
+        13 => "sage"
+        14 => "blossom"
+        15 => "lavender"
+        16 => "fjord"
+        17 => "citrus"
+        18 => "plum"
+        19 => "forest"
+        20 => "sandstone"
+        _ => "glow"
+    }
+}
+
+/// The name of a theme, as an index into the words.
+pub fn theme_word(theme: u64) -> u64 {
+    match theme {
+        1 => W_THEME_MACOS
+        2 => W_THEME_WINDOWS7
+        3 => W_THEME_WINDOWS10
+        4 => W_THEME_WINDOWS11
+        5 => W_THEME_UBUNTU
+        6 => W_THEME_COBALT
+        7 => W_THEME_SLATE
+        8 => W_THEME_FROST
+        9 => W_THEME_AUBERGINE
+        10 => W_THEME_TIDE
+        11 => W_THEME_EMBER
+        12 => W_THEME_AURORA
+        13 => W_THEME_SAGE
+        14 => W_THEME_BLOSSOM
+        15 => W_THEME_LAVENDER
+        16 => W_THEME_FJORD
+        17 => W_THEME_CITRUS
+        18 => W_THEME_PLUM
+        19 => W_THEME_FOREST
+        20 => W_THEME_SANDSTONE
+        _ => W_THEME_GLOW
+    }
+}
+
+pub fn look(theme: u64, dark: bool) -> quasselglow.Look {
+    match theme * 2 + (if dark { 1 } else { 0 }) {
+        41 => quasselglow.Look { dark: true, shell: 0x19120E, panel: 0x231A15, panel_muted: 0x1C1511, edge: 0x433228, ink: 0xFCF3ED, ink_soft: 0xD3BDAF, rust: 0xEB9A72, accent: 0xD7BC7A, sky: 0x39281F, sand: 0x352D1B, row: 0x2B221D, row_edge: 0x594940, self_bg: 0x3C3123, self_edge: 0x947E55, hot_bg: 0x473126, hot_edge: 0xA87054, status: 0x1E1712, prefix: 0x2D201A }
+        40 => quasselglow.Look { dark: false, shell: 0xFDF8F2, panel: 0xFFFDFC, panel_muted: 0xF5EDE4, edge: 0xE2D4C6, ink: 0x33251D, ink_soft: 0x7B665A, rust: 0xB6653C, accent: 0x8C6F44, sky: 0xF3E5D8, sand: 0xF7EBD1, row: 0xFFFCFB, row_edge: 0xE9DED4, self_bg: 0xF4EFEA, self_edge: 0xC4B198, hot_bg: 0xF6EBE5, hot_edge: 0xD0A58C, status: 0xF6EFE7, prefix: 0xF9F0E9 }
+        39 => quasselglow.Look { dark: true, shell: 0x0E1712, panel: 0x15211A, panel_muted: 0x101913, edge: 0x294235, ink: 0xF2FBF6, ink_soft: 0xA9C0B4, rust: 0x56B27B, accent: 0x60C9DB, sky: 0x20382B, sand: 0x1A3335, row: 0x1D2922, row_edge: 0x41584C, self_bg: 0x203935, self_edge: 0x478C90, hot_bg: 0x213B2B, hot_edge: 0x44855F, status: 0x121C15, prefix: 0x1A2C22 }
+        38 => quasselglow.Look { dark: false, shell: 0xF5FAF7, panel: 0xFBFEFC, panel_muted: 0xEBF3EE, edge: 0xCEDBCC, ink: 0x1F2B24, ink_soft: 0x5E7165, rust: 0x1E6B4A, accent: 0x0E7992, sky: 0xDFEFE5, sand: 0xE1F4F1, row: 0xFAFEFC, row_edge: 0xD9E4D8, self_bg: 0xE3F1F1, self_edge: 0x8BB9B8, hot_bg: 0xE0ECE7, hot_edge: 0x84AC95, status: 0xEDF4F0, prefix: 0xECF6F0 }
+        37 => quasselglow.Look { dark: true, shell: 0x151017, panel: 0x1E1721, panel_muted: 0x18131A, edge: 0x3A2C40, ink: 0xF9F1FB, ink_soft: 0xC9B8CF, rust: 0xD784C7, accent: 0x65CACD, sky: 0x33243A, sand: 0x1C3334, row: 0x261F29, row_edge: 0x514456, self_bg: 0x283039, self_edge: 0x52838E, hot_bg: 0x3F2B3F, hot_edge: 0x986191, status: 0x1A141C, prefix: 0x281D2C }
+        36 => quasselglow.Look { dark: false, shell: 0xFBF7FC, panel: 0xFEFCFF, panel_muted: 0xF3EDF5, edge: 0xDCCFE0, ink: 0x2F2233, ink_soft: 0x756679, rust: 0x914E83, accent: 0x2F7F82, sky: 0xF1E5F6, sand: 0xE6F5F4, row: 0xFEFCFF, row_edge: 0xE4DAE8, self_bg: 0xE9F0F2, self_edge: 0x9FB3BF, hot_bg: 0xF1E7F0, hot_edge: 0xBC99B9, status: 0xF4EFF6, prefix: 0xF7F0FA }
+        35 => quasselglow.Look { dark: true, shell: 0x19150D, panel: 0x241F14, panel_muted: 0x1C180F, edge: 0x423927, ink: 0xFDF7EA, ink_soft: 0xD3C7AB, rust: 0xF2A93B, accent: 0xA5E05B, sky: 0x3C3420, sand: 0x24361B, row: 0x2C271B, row_edge: 0x58503E, self_bg: 0x363A1E, self_edge: 0x789544, hot_bg: 0x49381B, hot_edge: 0xAC7C33, status: 0x1F1A11, prefix: 0x2F291A }
+        34 => quasselglow.Look { dark: false, shell: 0xFFFCF4, panel: 0xFFFFFA, panel_muted: 0xF8F3E6, edge: 0xE6DDC8, ink: 0x342C1E, ink_soft: 0x7C725B, rust: 0xA96200, accent: 0x4F7D1A, sky: 0xFBF1C7, sand: 0xEAF6D5, row: 0xFFFFF9, row_edge: 0xECE6D4, self_bg: 0xEDF2E4, self_edge: 0xB1BB8B, hot_bg: 0xF5ECDC, hot_edge: 0xCCA974, status: 0xF9F5E9, prefix: 0xFDF7DE }
+        33 => quasselglow.Look { dark: true, shell: 0x0D151B, panel: 0x142028, panel_muted: 0x101922, edge: 0x28414F, ink: 0xF3F8FC, ink_soft: 0xA4BAC8, rust: 0x5A9BC8, accent: 0x55D1B5, sky: 0x1D3341, sand: 0x18332C, row: 0x1C282F, row_edge: 0x405764, self_bg: 0x1D393C, self_edge: 0x419087, hot_bg: 0x213645, hot_edge: 0x467798, status: 0x111B24, prefix: 0x182934 }
+        32 => quasselglow.Look { dark: false, shell: 0xF6FAFC, panel: 0xFCFEFF, panel_muted: 0xEDF4F7, edge: 0xD0DCE2, ink: 0x1B2832, ink_soft: 0x5C7080, rust: 0x2C6A8F, accent: 0x0B8A7A, sky: 0xE0ECF5, sand: 0xE1F4EF, row: 0xFBFEFF, row_edge: 0xDBE4E9, self_bg: 0xE4F2F2, self_edge: 0x8BBFBE, hot_bg: 0xE3ECF2, hot_edge: 0x8BACBF, status: 0xEFF5F8, prefix: 0xEDF4FA }
+        31 => quasselglow.Look { dark: true, shell: 0x131120, panel: 0x1B172A, panel_muted: 0x171321, edge: 0x342D47, ink: 0xF6F2FF, ink_soft: 0xB7AED2, rust: 0xB39AFF, accent: 0x8DB9FF, sky: 0x2B2541, sand: 0x1F2A42, row: 0x231F31, row_edge: 0x4B455D, self_bg: 0x2B2E48, self_edge: 0x657AAC, hot_bg: 0x362F50, hot_edge: 0x806EB5, status: 0x181424, prefix: 0x221D35 }
+        30 => quasselglow.Look { dark: false, shell: 0xFAF8FF, panel: 0xFEFDFF, panel_muted: 0xF1ECF8, edge: 0xDBCFE8, ink: 0x2A2235, ink_soft: 0x6E6481, rust: 0x7C5CE0, accent: 0x406FBA, sky: 0xECE7FF, sand: 0xE9F1FF, row: 0xFEFCFF, row_edge: 0xE4DAEE, self_bg: 0xEBEFF8, self_edge: 0xA5ADD8, hot_bg: 0xEEEAFB, hot_edge: 0xB39FE5, status: 0xF3EEF9, prefix: 0xF4F1FF }
+        29 => quasselglow.Look { dark: true, shell: 0x191118, panel: 0x241822, panel_muted: 0x1D1520, edge: 0x463145, ink: 0xFCF2F8, ink_soft: 0xD8BCCC, rust: 0xF08CB5, accent: 0xC79BFF, sky: 0x38233A, sand: 0x31233A, row: 0x2C2029, row_edge: 0x5C485A, self_bg: 0x3B2A41, self_edge: 0x8D6BAB, hot_bg: 0x492D3C, hot_edge: 0xAC6888, status: 0x1F1621, prefix: 0x2D1D2D }
+        28 => quasselglow.Look { dark: false, shell: 0xFFF8FA, panel: 0xFFFDFE, panel_muted: 0xF8EDF2, edge: 0xE6D5DE, ink: 0x34212C, ink_soft: 0x83697A, rust: 0xC45A87, accent: 0x8C4DB6, sky: 0xFBE6EF, sand: 0xF7EAF6, row: 0xFFFCFE, row_edge: 0xECDFE6, self_bg: 0xF4EBF7, self_edge: 0xC6A5D0, hot_bg: 0xF8E9F0, hot_edge: 0xD8A1B9, status: 0xF9EFF3, prefix: 0xFDF1F6 }
+        27 => quasselglow.Look { dark: true, shell: 0x101612, panel: 0x172019, panel_muted: 0x121A14, edge: 0x2F4033, ink: 0xF3F8F1, ink_soft: 0xAEBDAF, rust: 0x7CC592, accent: 0xC1ACF4, sky: 0x223128, sand: 0x2D2638, row: 0x1F2821, row_edge: 0x47564A, self_bg: 0x2F3438, self_edge: 0x7F7B9D, hot_bg: 0x293E2F, hot_edge: 0x5D906C, status: 0x141C16, prefix: 0x1C2820 }
+        26 => quasselglow.Look { dark: false, shell: 0xF7FBF7, panel: 0xFCFEFC, panel_muted: 0xEEF5EE, edge: 0xD3DED4, ink: 0x223027, ink_soft: 0x66736B, rust: 0x4D7758, accent: 0x705D99, sky: 0xE8F1EC, sand: 0xF1EBF8, row: 0xFCFEFC, row_edge: 0xDDE6DE, self_bg: 0xEEEEF2, self_edge: 0xB0B1BF, hot_bg: 0xE7EEE8, hot_edge: 0x9BB3A0, status: 0xF0F6F0, prefix: 0xF1F7F3 }
+        25 => quasselglow.Look { dark: true, shell: 0x0D1220, panel: 0x151B2A, panel_muted: 0x111725, edge: 0x2C3550, ink: 0xF5F7FD, ink_soft: 0xA8B4CB, rust: 0xB49CFF, accent: 0x67D8BE, sky: 0x22304B, sand: 0x1B322D, row: 0x1D2331, row_edge: 0x444C65, self_bg: 0x20353F, self_edge: 0x4C8F8C, hot_bg: 0x323250, hot_edge: 0x7E73B9, status: 0x121827, prefix: 0x1B2539 }
+        24 => quasselglow.Look { dark: false, shell: 0xF8FBFF, panel: 0xFCFEFF, panel_muted: 0xEDF3FA, edge: 0xD4DFEA, ink: 0x1D2635, ink_soft: 0x64748A, rust: 0x8B5CF6, accent: 0x0F9D84, sky: 0xE6EDFF, sand: 0xE6F6EF, row: 0xFCFEFF, row_edge: 0xDEE7EF, self_bg: 0xE4F4F3, self_edge: 0x8FC8C6, hot_bg: 0xEEEBFE, hot_edge: 0xB5A8EF, status: 0xEFF4FB, prefix: 0xF0F5FF }
+        23 => quasselglow.Look { dark: true, shell: 0x171312, panel: 0x221A19, panel_muted: 0x1A1515, edge: 0x3A2C2A, ink: 0xFBF3EF, ink_soft: 0xD2BEB4, rust: 0xFF8F5A, accent: 0xE0B94B, sky: 0x372824, sand: 0x332721, row: 0x241D1C, row_edge: 0x423130, self_bg: 0x2A211C, self_edge: 0x7F633D, hot_bg: 0x422715, hot_edge: 0xDE9554, status: 0x211919, prefix: 0x3A2C28 }
+        22 => quasselglow.Look { dark: false, shell: 0xFFF6F0, panel: 0xFFFDFB, panel_muted: 0xF6ECE6, edge: 0xE4D3CB, ink: 0x2B2222, ink_soft: 0x6E5A56, rust: 0xCF6132, accent: 0xA87A12, sky: 0xF5E4DE, sand: 0xF9E7D7, row: 0xFFFDFB, row_edge: 0xEEDFD7, self_bg: 0xFFF5E8, self_edge: 0xE2C799, hot_bg: 0xFFE6D2, hot_edge: 0xE5A46C, status: 0xF6ECE6, prefix: 0xF3E5DD }
+        21 => quasselglow.Look { dark: true, shell: 0x101721, panel: 0x16202C, panel_muted: 0x111A25, edge: 0x2B3B4C, ink: 0xF1F7FF, ink_soft: 0xA8BED1, rust: 0xFF9070, accent: 0x61CBE7, sky: 0x21384C, sand: 0x2E3645, row: 0x192432, row_edge: 0x2E4558, self_bg: 0x13252F, self_edge: 0x2F6B7A, hot_bg: 0x3A2A25, hot_edge: 0xC48366, status: 0x171E29, prefix: 0x223647 }
+        20 => quasselglow.Look { dark: false, shell: 0xF7FBFF, panel: 0xFCFEFF, panel_muted: 0xEEF5FA, edge: 0xCEDBE7, ink: 0x172230, ink_soft: 0x55687B, rust: 0xD06A4C, accent: 0x157C9B, sky: 0xDDEFFC, sand: 0xE9EEF6, row: 0xFCFEFF, row_edge: 0xE2EAF2, self_bg: 0xF0FAFD, self_edge: 0xA8D6E3, hot_bg: 0xFFF0E6, hot_edge: 0xE3B089, status: 0xEEF5FA, prefix: 0xE3EEF8 }
+        19 => quasselglow.Look { dark: true, shell: 0x160F17, panel: 0x211722, panel_muted: 0x1A121B, edge: 0x493349, ink: 0xFAF1F8, ink_soft: 0xC8B2C3, rust: 0xFF6D3A, accent: 0xB774D0, sky: 0x382128, sand: 0x32203A, row: 0x291F29, row_edge: 0x5E4A5E, self_bg: 0x36243A, self_edge: 0x865793, hot_bg: 0x492626, hot_edge: 0xB65640, status: 0x1C141D, prefix: 0x2C1C25 }
+        18 => quasselglow.Look { dark: false, shell: 0xFFF7F4, panel: 0xFFFCFB, panel_muted: 0xF7ECEB, edge: 0xE4D1CF, ink: 0x2E2027, ink_soft: 0x7A6370, rust: 0xE95420, accent: 0x77216F, sky: 0xF8E7DF, sand: 0xF4E6F2, row: 0xFFFCFA, row_edge: 0xEBDCDA, self_bg: 0xF1E6ED, self_edge: 0xBE93AD, hot_bg: 0xFCE8E1, hot_edge: 0xE69C86, status: 0xF8EEED, prefix: 0xFBF1EC }
+        17 => quasselglow.Look { dark: true, shell: 0x0F1115, panel: 0x171A20, panel_muted: 0x12151A, edge: 0x2B313B, ink: 0xF5F7FB, ink_soft: 0xAAB3C2, rust: 0xF1A065, accent: 0x6F9BFF, sky: 0x20273A, sand: 0x212733, row: 0x1F2228, row_edge: 0x434952, self_bg: 0x232C3F, self_edge: 0x506BA7, hot_bg: 0x3E322C, hot_edge: 0xA27454, status: 0x14171C, prefix: 0x1B202C }
+        16 => quasselglow.Look { dark: false, shell: 0xF7F9FD, panel: 0xFFFFFF, panel_muted: 0xEFF3F9, edge: 0xD7DFEA, ink: 0x1A2230, ink_soft: 0x626C7C, rust: 0xE6845E, accent: 0x2F6FEB, sky: 0xE8EEFF, sand: 0xEEF3FB, row: 0xFEFEFF, row_edge: 0xE1E7EF, self_bg: 0xEAF1FD, self_edge: 0x9CB8EA, hot_bg: 0xFCF0EC, hot_edge: 0xDDB9AF, status: 0xF0F4FA, prefix: 0xF3F6FF }
+        15 => quasselglow.Look { dark: true, shell: 0x101317, panel: 0x171C22, panel_muted: 0x12161B, edge: 0x2E3844, ink: 0xF5F7FA, ink_soft: 0xA9B2BD, rust: 0xF7630C, accent: 0x0078D4, sky: 0x1A2C3F, sand: 0x202B37, row: 0x1F242A, row_edge: 0x464F5A, self_bg: 0x14293B, self_edge: 0x155B93, hot_bg: 0x3F291E, hot_edge: 0xA75222, status: 0x14181D, prefix: 0x18232F }
+        14 => quasselglow.Look { dark: false, shell: 0xF4F7FB, panel: 0xFFFFFF, panel_muted: 0xE9EEF5, edge: 0xC9D4DF, ink: 0x18222D, ink_soft: 0x5A6877, rust: 0xD83B01, accent: 0x0067C0, sky: 0xDCEBF9, sand: 0xEDF2F7, row: 0xFEFEFF, row_edge: 0xD6DFE7, self_bg: 0xE6F0F9, self_edge: 0x83AED4, hot_bg: 0xFAE7E1, hot_edge: 0xCF9482, status: 0xEBF0F6, prefix: 0xECF4FC }
+        13 => quasselglow.Look { dark: true, shell: 0x101722, panel: 0x162131, panel_muted: 0x121B28, edge: 0x355072, ink: 0xF4F8FD, ink_soft: 0xAABBD1, rust: 0xF0B35C, accent: 0x69B3FF, sky: 0x223850, sand: 0x2B3140, row: 0x1E2938, row_edge: 0x4C6483, self_bg: 0x22354E, self_edge: 0x5286C0, hot_bg: 0x3D3B39, hot_edge: 0xA58B65, status: 0x131D2B, prefix: 0x1C2C3F }
+        12 => quasselglow.Look { dark: false, shell: 0xF5F8FD, panel: 0xFFFFFF, panel_muted: 0xE8EFF8, edge: 0xAFC2DB, ink: 0x1E2D40, ink_soft: 0x5F738A, rust: 0xC98A37, accent: 0x2B78D6, sky: 0xDDEAF9, sand: 0xF5E8C9, row: 0xFEFEFF, row_edge: 0xC3D1E4, self_bg: 0xEAF2FB, self_edge: 0x81A8D9, hot_bg: 0xF9F1E7, hot_edge: 0xBAAA96, status: 0xEAF1F9, prefix: 0xEDF4FC }
+        11 => quasselglow.Look { dark: true, shell: 0x1D1B22, panel: 0x26212E, panel_muted: 0x1F1B27, edge: 0x4B4056, ink: 0xF8F3F8, ink_soft: 0xC7BBCB, rust: 0xE95420, accent: 0xC061CB, sky: 0x382529, sand: 0x34263A, row: 0x2D2835, row_edge: 0x605569, self_bg: 0x3C2A44, self_edge: 0x8B5296, hot_bg: 0x492A2B, hot_edge: 0xAA4C36, status: 0x211D29, prefix: 0x2E232C }
+        10 => quasselglow.Look { dark: false, shell: 0xF8F5F5, panel: 0xFFFFFF, panel_muted: 0xF1ECEB, edge: 0xD6C7C2, ink: 0x2C1F26, ink_soft: 0x6C5B64, rust: 0xE95420, accent: 0x77216F, sky: 0xF8E5DE, sand: 0xF3E7F3, row: 0xFEFEFE, row_edge: 0xE0D5D1, self_bg: 0xF1E9F1, self_edge: 0xB58DA5, hot_bg: 0xFCEAE4, hot_edge: 0xDE977E, status: 0xF2EEED, prefix: 0xFBF1ED }
+        9 => quasselglow.Look { dark: true, shell: 0x111318, panel: 0x1B1F26, panel_muted: 0x151920, edge: 0x313847, ink: 0xF5F7FA, ink_soft: 0xAEB7C4, rust: 0xE88A73, accent: 0x6EA8FF, sky: 0x20283A, sand: 0x20242C, row: 0x23272D, row_edge: 0x494F5C, self_bg: 0x273244, self_edge: 0x5376AC, hot_bg: 0x403234, hot_edge: 0x9F6961, status: 0x171B22, prefix: 0x1D232F }
+        8 => quasselglow.Look { dark: false, shell: 0xF3F5F9, panel: 0xFFFFFF, panel_muted: 0xF5F7FB, edge: 0xD9E2F0, ink: 0x1C1F26, ink_soft: 0x6B7280, rust: 0xE57D73, accent: 0x2563EB, sky: 0xEAF1FF, sand: 0xEEF2F8, row: 0xFEFEFE, row_edge: 0xE2E9F4, self_bg: 0xE9EFFD, self_edge: 0x9AB6EE, hot_bg: 0xFCEFEE, hot_edge: 0xDEB8BC, status: 0xF5F7FB, prefix: 0xF4F7FF }
+        7 => quasselglow.Look { dark: true, shell: 0x111111, panel: 0x1B1B1B, panel_muted: 0x151515, edge: 0x303030, ink: 0xFAFAFA, ink_soft: 0xB5B5B5, rust: 0xE81123, accent: 0x0078D7, sky: 0x1B2D40, sand: 0x262626, row: 0x232323, row_edge: 0x484848, self_bg: 0x172835, self_edge: 0x16588C, hot_bg: 0x40191C, hot_edge: 0x9E1D28, status: 0x171717, prefix: 0x1B232C }
+        6 => quasselglow.Look { dark: false, shell: 0xF2F2F2, panel: 0xFFFFFF, panel_muted: 0xF3F3F3, edge: 0xD9D9D9, ink: 0x1F1F1F, ink_soft: 0x5F5F5F, rust: 0xE81123, accent: 0x0078D7, sky: 0xE5F1FB, sand: 0xF3F3F3, row: 0xFEFEFE, row_edge: 0xE2E2E2, self_bg: 0xE6F2FB, self_edge: 0x8DB7D8, hot_bg: 0xFCE2E5, hot_edge: 0xDF858D, status: 0xF3F3F3, prefix: 0xF1F7FD }
+        5 => quasselglow.Look { dark: true, shell: 0x0F1725, panel: 0x142134, panel_muted: 0x101A2A, edge: 0x38516E, ink: 0xF5FAFF, ink_soft: 0xB4C6DA, rust: 0xE6B458, accent: 0x4B97E8, sky: 0x1D344E, sand: 0x31394B, row: 0x1C293B, row_edge: 0x4F657F, self_bg: 0x1C324D, self_edge: 0x4278B1, hot_bg: 0x3A3B3A, hot_edge: 0xA08C61, status: 0x111C2E, prefix: 0x182A40 }
+        4 => quasselglow.Look { dark: false, shell: 0xEEF4FB, panel: 0xFBFDFF, panel_muted: 0xDDE9F6, edge: 0xA7BDD2, ink: 0x20364E, ink_soft: 0x617A92, rust: 0xD6A13B, accent: 0x3A82D6, sky: 0xDCEAF8, sand: 0xF7E8C7, row: 0xFAFCFF, row_edge: 0xBCCDDD, self_bg: 0xE8F1FB, self_edge: 0x81A8D3, hot_bg: 0xF7F2E7, hot_edge: 0xBBB193, status: 0xE0EBF7, prefix: 0xEAF3FB }
+        3 => quasselglow.Look { dark: true, shell: 0x151517, panel: 0x1C1C1E, panel_muted: 0x232326, edge: 0x3A3A3C, ink: 0xF5F5F7, ink_soft: 0xA1A1A6, rust: 0xFF6961, accent: 0x0A84FF, sky: 0x25364A, sand: 0x2C2C2E, row: 0x242426, row_edge: 0x505052, self_bg: 0x192B3E, self_edge: 0x2063A7, hot_bg: 0x452A2A, hot_edge: 0xB05652, status: 0x212123, prefix: 0x202832 }
+        2 => quasselglow.Look { dark: false, shell: 0xF5F5F7, panel: 0xFFFFFF, panel_muted: 0xF2F2F7, edge: 0xD2D2D7, ink: 0x1D1D1F, ink_soft: 0x6E6E73, rust: 0xFF5F57, accent: 0x0A84FF, sky: 0xEAF2FF, sand: 0xF2F2F7, row: 0xFEFEFE, row_edge: 0xDDDDE1, self_bg: 0xE6F3FF, self_edge: 0x8CB7E5, hot_bg: 0xFFECEB, hot_edge: 0xE5A2A1, status: 0xF3F3F7, prefix: 0xF4F8FF }
+        1 => quasselglow.Look { dark: true, shell: 0x0B0F14, panel: 0x0F141A, panel_muted: 0x12171E, edge: 0x262D36, ink: 0xE8EDF2, ink_soft: 0x9AA8B6, rust: 0xFF7A63, accent: 0x4D94FF, sky: 0x1E3A5F, sand: 0x3A2F12, row: 0x0F141A, row_edge: 0x1E252E, self_bg: 0x12212F, self_edge: 0x2E5F8F, hot_bg: 0x3A2F12, hot_edge: 0x8A6D22, status: 0x12171E, prefix: 0x1A222B }
+        _ => quasselglow.Look { dark: false, shell: 0xE9ECEF, panel: 0xFFFFFF, panel_muted: 0xF4F6F8, edge: 0xD5DAE0, ink: 0x1B2430, ink_soft: 0x5D6B7A, rust: 0xC0402C, accent: 0x2F6FD0, sky: 0xDFE9F5, sand: 0xFFF2CF, row: 0xFFFFFF, row_edge: 0xE6EAEF, self_bg: 0xF2F7FF, self_edge: 0xB9CFEA, hot_bg: 0xFFF2CF, hot_edge: 0xE6C164, status: 0xF4F6F8, prefix: 0xEEF1F4 }
+    }
+}

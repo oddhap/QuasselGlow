@@ -8,12 +8,23 @@ const TOP_H: f32 = 124.0
 const HEAD_H: f32 = 76.0
 const COMPOSER_H: f32 = 76.0
 const USERS_W: f32 = 266.0
-const CONNECT_W: f32 = 356.0
 const USER_H: f32 = 50.0
 
 fn App.side_w(a: quasselglow.App) -> f32 { if a.w < 1100.0 { 240.0 } else { 290.0 } }
 
 fn App.users_w(a: quasselglow.App) -> f32 { if !a.show_users { 0.0 } else if a.w < 1100.0 { 220.0 } else { USERS_W } }
+
+fn App.connection_text(a: quasselglow.App) -> str {
+    if a.session.phase == .Ready { quasselglow.fill(a.t(W_SESSION_SUMMARY_FORMAT), "${a.session.networks.len()}", "${a.session.buffers.len()}") } else { a.t(W_SESSION_SUMMARY_DISCONNECTED) }
+}
+
+/// Wide enough for the connection card's words and buttons in the chosen language.
+fn App.connect_w(a: quasselglow.App) -> f32 {
+    let button = std.num.max(a.widths.text(a.words[W_CONNECT], true), a.widths.text(a.words[W_DISCONNECT], true))
+    let words = std.num.max(a.widths.text(a.connection_text(), true), a.widths.text(a.words[W_CONNECTION], true))
+    let most = a.w - EDGE * 2.0 - a.side_w() - GAP * 2.0 - 250.0
+    std.num.min(std.num.max(112.0 + a.widths.text(a.words[W_EDIT], true) + button + words, 356.0), std.num.max(most, 356.0))
+}
 
 /// Height of the row that holds networks, chat and users.
 fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - EDGE * 2.0 - TOP_H - COMPOSER_H - GAP * 2.0, 120.0) }
@@ -90,8 +101,8 @@ priv fn draw_top(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
                 v.text_box("glow", "Glow", .Fill, .Fixed(20.0), v.style(ink(k.accent, 19.0, FACE_SEMI)))
             }
             v.row("theme", ui.Box { align: .Center }) { mut v =>
-                two_lines(k, mut v, "words", "Theme", if a.dark { "Glow / Dark" } else { "Glow / Light" })
-                v.button_styled("settings", "Settings", v.style(pill(k)), .Settings)
+                two_lines(k, mut v, "words", a.t(W_THEME_LABEL), fit(a, a.theme_text(), side - 72.0 - a.widths.text(a.words[W_SETTINGS], true)))
+                v.button_styled("settings", a.t(W_SETTINGS), v.style(pill(k)), .Settings)
             }
         }
         draw_status(a, k, mut v)
@@ -100,15 +111,15 @@ priv fn draw_top(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
 }
 
 priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    let room = a.w - EDGE * 2.0 - a.side_w() - CONNECT_W - GAP * 2.0 - 62.0
-    let (title, dot) = if a.session.phase == .Ready { ("Connected", 0x0F8C63u32) }
-        else if a.retrying { ("Reconnecting...", 0x0F766Eu32) }
-        else if a.link != 0 { ("Connecting", 0x0F766Eu32) }
-        else if a.session.phase == .Failed { ("Connection error", 0xC2410Cu32) }
-        else { ("Disconnected", 0x64748Bu32) }
+    let room = a.w - EDGE * 2.0 - a.side_w() - a.connect_w() - GAP * 2.0 - 62.0
+    let (title, dot) = if a.session.phase == .Ready { (a.t(W_STATUS_CONNECTED), 0x0F8C63u32) }
+        else if a.retrying { (a.t(W_STATUS_RECONNECTING), 0x0F766Eu32) }
+        else if a.link != 0 { (a.t(W_STATUS_CONNECTING), 0x0F766Eu32) }
+        else if a.session.phase == .Failed { (a.t(W_STATUS_CONNECTION_ERROR), 0xC2410Cu32) }
+        else { (a.t(W_STATUS_DISCONNECTED), 0x64748Bu32) }
     let host = a.host.value.trim()
-    let detail = if a.session.phase == .Failed { a.notice.clone() } else if !a.warning.is_empty() { a.warning.clone() } else if host.is_empty() { "No core chosen yet" } else if a.user.value.is_empty() { "${host}:${a.port.value}" } else { "${host}:${a.port.value} as ${a.user.value}" }
-    let network = "No network selected"
+    let detail = if a.session.phase == .Failed { a.notice.clone() } else if !a.warning.is_empty() { a.warning.clone() } else if host.is_empty() { a.t(W_STATUS_READY_TO_CONNECT_DETAIL) } else if a.user.value.is_empty() { "${host}:${a.port.value}" } else { quasselglow.fill(a.t(W_CONNECTION_SUMMARY_WITH_IDENTITY), "${host}:${a.port.value}", a.user.value) }
+    let network = a.t(W_NO_NETWORK_SELECTED)
     if a.current_ix() is .Some(ix) {
         if a.session.network_at(a.session.buffers[ix].info.network) is .Some(n) { network = a.session.networks[n].name.clone() }
     }
@@ -125,20 +136,22 @@ priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quas
 }
 
 priv fn draw_connection(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    let summary = if a.session.phase == .Ready { "${a.session.networks.len()} networks | ${a.session.buffers.len()} buffers" } else { "No active session" }
-    v.col("connection", ui.Box { w: .Fixed(CONNECT_W), h: .Fill, gap: 12.0, style: v.style(card(k, 16.0, 14.0)) }) { mut v =>
+    let summary = a.connection_text()
+    let live = a.link != 0 || a.retrying || a.session.phase == .Ready
+    let room = a.connect_w() - 34.0 - 74.0 - a.widths.text(a.words[W_EDIT], true) - a.widths.text(a.words[if live { W_DISCONNECT } else { W_CONNECT }], true)
+    v.col("connection", ui.Box { w: .Fixed(a.connect_w()), h: .Fill, gap: 12.0, style: v.style(card(k, 16.0, 14.0)) }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            two_lines(k, mut v, "words", "Connection", summary)
-            v.button_styled("edit", "Edit", v.style(pill(k)), .Edit)
-            if a.link != 0 || a.retrying || a.session.phase == .Ready { v.button_styled("bye", "Disconnect", v.style(solid(k.rust)), .Disconnect) }
-            else { v.button_styled("go", "Connect", v.style(solid(k.accent)), .Connect) }
+            two_lines(k, mut v, "words", fit(a, a.words[W_CONNECTION], room), fit(a, summary, room * 1.06))
+            v.button_styled("edit", a.t(W_EDIT), v.style(pill(k)), .Edit)
+            if live { v.button_styled("bye", a.t(W_DISCONNECT), v.style(solid(k.rust)), .Disconnect) }
+            else { v.button_styled("go", a.t(W_CONNECT), v.style(solid(k.accent)), .Connect) }
         }
         v.row("chips", ui.Box { gap: 8.0 }) { mut v =>
             let chip = ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 15.0, pad: ui.Insets.xy(10.0, 6.0), ..ink(k.ink, 13.0, FACE_TEXT) }
             let host = a.host.value.trim()
             if !host.is_empty() { tag(mut v, "host", fit(a, "${host}:${a.port.value}", 130.0), chip) }
             if !a.user.value.is_empty() { tag(mut v, "user", fit(a, a.user.value, 70.0), chip) }
-            tag(mut v, "tls", if a.trust { "Insecure TLS" } else { "TLS" }, chip)
+            tag(mut v, "tls", if a.trust { a.t(W_INSECURE_TLS) } else { a.t(W_TLS) }, chip)
         }
     }
 }
@@ -155,14 +168,14 @@ priv fn draw_networks(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
     let picked = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(rgb(k.accent)), bg: .Some(rgb(k.sky)) })
     let hot = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(ui.Color.clear()), bg: .Some(rgb(k.sand)) })
     v.col("networks", ui.Box { w: .Fixed(side), h: .Fill, gap: 14.0, style: v.style(card(k, 16.0, 16.0)) }) { mut v =>
-        v.text("title", "Network", v.style(ink(k.ink, 16.0, FACE_SEMI)))
+        v.text("title", a.t(W_NETWORK), v.style(ink(k.ink, 16.0, FACE_SEMI)))
         v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             for n in a.session.networks {
                 v.col("n${n.id}", ui.Box { gap: 10.0, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), ..card(k, 12.0, 12.0) }) }) { mut v =>
                     v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                         v.col("words", ui.Box { gap: 1.0 }) { mut v =>
                             v.text("name", fit(a, n.name, side - 104.0 - std.num.min(a.widths.text(n.nick, true) * 0.86, 90.0)), v.style(ink(k.ink, 14.0, FACE_BOLD)))
-                            v.text("state", if n.connected { "Connected" } else { "Disconnected" }, soft)
+                            v.text("state", if n.connected { a.t(W_STATUS_CONNECTED) } else { a.t(W_STATUS_DISCONNECTED) }, soft)
                         }
                         if !n.nick.is_empty() { tag(mut v, "nick", fit(a, n.nick, 90.0), ui.Style { font: font(12.0, FACE_SEMI), ..pill(k) }) }
                     }
@@ -186,6 +199,13 @@ priv fn draw_networks(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
                                 if b.mention { badge(mut v, "at", "@", k.sky, k.accent, k.accent) }
                                 if b.unread > 0 { badge(mut v, "count", if b.unread > 99 { "99+" } else { "${b.unread}" }, k.sand, k.ink, k.hot_edge) }
                             }
+                            let id = b.info.id
+                            v.on_input { move e =>
+                                match e.kind {
+                                    .Down { button, .. } => if button == .Right { .Send(.BufferMenu(id, e.rect.x + e.x, e.rect.y + e.y)) } else { .Pass }
+                                    _ => .Pass
+                                }
+                            }
                         }
                     }
                 }
@@ -202,10 +222,12 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
     let faint = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), font: base, skip_text_measure: true, opacity: 0.78 })
     let link = v.style(link_style(k))
     let shape = ui.Style { radius: 14.0, border_w: 1.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 11.0, bottom: 10.0 } }
-    let plain = v.style(ui.Style { bg: .Some(rgb(k.panel)), border: .Some(rgb(k.row_edge)), ..shape })
+    let plain = v.style(ui.Style { bg: .Some(rgb(k.row)), border: .Some(rgb(k.row_edge)), ..shape })
     let mine = v.style(ui.Style { bg: .Some(rgb(k.self_bg)), border: .Some(rgb(k.self_edge)), ..shape })
     let hot = v.style(ui.Style { bg: .Some(rgb(k.hot_bg)), border: .Some(rgb(k.hot_edge)), ..shape })
-    let status = v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.row_edge)), ..shape })
+    let accept = v.style(solid(k.accent))
+    let decline = v.style(pill(k))
+    let status = v.style(ui.Style { bg: .Some(rgb(k.status)), border: .Some(rgb(k.row_edge)), ..shape })
     v.list("log", ui.Box { h: .Fixed(a.log.view) }, at) { mut v =>
         for r in at.first..at.end {
             let row = a.log.rows.get_view(r) ?? return
@@ -220,6 +242,13 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
                     }
                     v.col("m", ui.Box {}) { mut v =>
                         for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, mut v, "l", row.lines[i].text, row.lines[i].marks, row.links, words, link) } }
+                        for i in 0..row.hint.len() { v.col_ix(1000 + i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => v.text_box("h", row.hint[i], .Fill, .Fixed(LINE_PT), soft) } }
+                        if row.open {
+                            v.row("answer", ui.Box { h: .Fixed(ANSWER_H), align: .End, gap: 8.0 }) { mut v =>
+                                v.button_styled("yes", a.t(W_DCC_ACCEPT), accept, .Accept(row.id))
+                                v.button_styled("no", a.t(W_DCC_DECLINE), decline, .Decline(row.id))
+                            }
+                        }
                     }
                 }
             }
@@ -268,12 +297,12 @@ priv fn head(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow
 
 priv fn draw_chat(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     v.col("chat", ui.Box { h: .Fill, style: v.style(card(k, 1.0, 1.0)) }) { mut v =>
-        let button = if a.show_users { "" } else { "Users" }
+        let button = if a.show_users { "" } else { a.t(W_USERS) }
         let .Some(ix) = a.current_ix() else {
-            head(a, k, mut v, "No buffer selected", 22.0, "Select a channel or query", quasselglow.Found {}, button)
+            head(a, k, mut v, a.t(W_NO_BUFFER_SELECTED), 22.0, a.t(W_SELECT_CHANNEL_OR_QUERY), quasselglow.Found {}, button)
             return
         }
-        let room = a.card_w() - (if a.show_users { 0.0 } else { 90.0 })
+        let room = a.card_w() - (if a.show_users { 0.0 } else { 45.0 + a.widths.text(button, true) })
         let whole = quasselglow.plain(a.session.buffers[ix].topic)
         let topic = fit(a, whole, room)
         let found = quasselglow.find_links(whole)
@@ -286,9 +315,10 @@ priv fn draw_chat(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasse
 
 priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     v.col("people", ui.Box { w: .Fixed(a.users_w()), h: .Fill, style: v.style(ui.Style { radius: 22.0, ..card(k, 1.0, 1.0) }) }) { mut v =>
-        let .Some(ix) = a.current_ix() else { head(a, k, mut v, "Users", 18.0, "None selected", quasselglow.Found {}, "Hide"); return }
+        let .Some(ix) = a.current_ix() else { head(a, k, mut v, a.t(W_USERS), 18.0, a.t(W_NONE_SELECTED), quasselglow.Found {}, a.t(W_HIDE)); return }
         let n = a.session.buffers[ix].users.len()
-        head(a, k, mut v, "Users", 18.0, if a.session.buffers[ix].info.kind != 2 { "Only in channels" } else if n == 0 { "No users loaded" } else { "${n} users" }, quasselglow.Found {}, "Hide")
+        let below = if a.session.buffers[ix].info.kind != 2 { a.t(W_USERS_ONLY_FOR_CHANNELS) } else if n == 0 { a.t(W_NO_USERS_LOADED) } else { quasselglow.fill(a.t(W_USERS_COUNT_FORMAT), "${n}") }
+        head(a, k, mut v, a.t(W_USERS), 18.0, fit(a, below, a.users_w() - 80.0 - a.widths.text(a.words[W_HIDE], true)), quasselglow.Found {}, a.t(W_HIDE))
         let at = a.people.shown()
         let shape = v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 14.0, pad: ui.Insets.xy(12.0, 0.0) })
         let mark_ink = v.style(ink(k.accent, 14.0, FACE_BOLD))
@@ -301,6 +331,12 @@ priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quass
                     v.row("card", ui.Box { h: .Fixed(USER_H - 10.0), align: .Center, gap: 10.0, style: shape }) { mut v =>
                         v.text_box("mark", mark, .Fixed(18.0), .Hug, mark_ink)
                         v.text("nick", fit(a, nick, a.users_w() - 92.0), v.style(ink(quasselglow.nick_color(quasselglow.nick_key(nick), k.dark), 14.0, FACE_SEMI)))
+                    }
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Down { button, .. } => if button == .Right { .Send(.UserMenu(nick.clone(), e.rect.x + e.x, e.rect.y + e.y)) } else { .Pass }
+                            _ => .Pass
+                        }
                     }
                 }
             }
@@ -316,20 +352,20 @@ priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quass
 
 priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     let ready = a.session.phase == .Ready && a.current_ix() is .Some(_)
-    let place = if a.current_ix() is .Some(ix) { a.session.buffers[ix].info.name.clone() } else { "No buffer" }
+    let place = if a.current_ix() is .Some(ix) { a.session.buffers[ix].info.name.clone() } else { a.t(W_NO_BUFFER_SELECTED) }
     v.row("composer", ui.Box { h: .Fixed(COMPOSER_H), align: .Center, gap: GAP, style: v.style(card(k, 16.0, 0.0)) }) { mut v =>
         v.row("place", ui.Box { w: .Fixed(180.0), h: .Fixed(44.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), radius: 14.0, ..card(k, 12.0, 0.0) }) }) { mut v =>
             v.text("name", fit(a, place, 150.0), v.style(ink(k.ink_soft, 14.0, FACE_SEMI)))
         }
-        v.text_field("draft", "/join #channel, or just type", a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
+        v.text_field("draft", a.t(W_JOIN_OR_TYPE), a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
         v.on_key(.Enter, ui.Mods {}, .Submit)
         let send = if ready { ui.Style { text_align: .Some(.Center), ..solid(k.rust) } } else { ui.Style { text_align: .Some(.Center), color: .Some(rgb(k.ink_soft)), hover_bg: .Some(rgb(k.edge)), ..solid(k.edge) } }
-        v.button_box("send", "Send", .Fixed(112.0), .Fixed(38.0), v.style(send), .Submit)
+        v.button_box("send", a.t(W_SEND), .Fixed(112.0), .Fixed(38.0), v.style(send), .Submit)
     }
 }
 
 /// A panel over the window, `left` or `right` aligned under the top cards; a click outside closes it.
-priv fn drawer(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, width: f32, title: str, below: str, body: |mut ui.View<quasselglow.Msg>| -> ()) {
+priv fn drawer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, width: f32, title: str, below: str, body: |mut ui.View<quasselglow.Msg>| -> ()) {
     v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x0F172A, if k.dark { 0.45 } else { 0.18 })) }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
         v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
@@ -342,7 +378,7 @@ priv fn drawer(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, 
                         v.text("title", title, v.style(ink(k.ink, 18.0, FACE_SEMI)))
                         v.text("below", below, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
                     }
-                    v.button_styled("close", "Close", v.style(pill(k)), .Dismiss)
+                    v.button_styled("close", a.t(W_CLOSE), v.style(pill(k)), .Dismiss)
                 }
                 body(mut v)
             }
@@ -350,42 +386,91 @@ priv fn drawer(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, 
     }
 }
 
+/// The chosen theme and mode, as in `Glow / Light`.
+priv fn App.theme_text(a: quasselglow.App) -> str {
+    "${a.words[quasselglow.theme_word(a.taste.theme)]} / ${a.words[if a.taste.dark { W_THEME_MODE_DARK } else { W_THEME_MODE_LIGHT }]}"
+}
+
+/// One of several choices, of which one is on.
+priv fn option_style(k: quasselglow.Look, on: bool, face: u8) -> ui.Style {
+    if on { return ui.Style { text_align: .Some(.Center), pad: ui.Insets.xy(8.0, 6.0), font: font(13.0, face), ..pill(k) } }
+    ui.Style { text_align: .Some(.Center), pad: ui.Insets.xy(8.0, 6.0), bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), color: .Some(rgb(k.ink)), hover_bg: .Some(rgb(k.prefix)), font: font(13.0, face), ..pill(k) }
+}
+
+/// The face that can write the name of `language`, whatever language the window is in.
+priv fn name_face(language: u64) -> u8 {
+    match quasselglow.language_code(language) { "ja" => FACE_CJK, "ko" => FACE_CJK, "zh_CN" => FACE_CJK, "hi" => FACE_DEVA, "mr" => FACE_DEVA, "pa" => FACE_GURU, _ => FACE_TEXT }
+}
+
+priv const SETTINGS_W: f32 = 480.0
+
 priv fn draw_settings(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    drawer(k, mut v, EDGE, 420.0, "Settings", if a.dark { "Glow / Dark" } else { "Glow / Light" }) { mut v =>
-        v.row("mode", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-            v.text_box("name", "Theme", .Fill, .Hug, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
-            let off = ui.Style { text_align: .Some(.Center), bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), color: .Some(rgb(k.ink)), hover_bg: .Some(rgb(k.prefix)), ..pill(k) }
-            let on = ui.Style { text_align: .Some(.Center), ..pill(k) }
-            v.button_box("light", "Light", .Fixed(110.0), .Fixed(36.0), v.style(if a.dark { off } else { on }), .Dark(false))
-            v.describe_radio(!a.dark)
-            v.button_box("dark", "Dark", .Fixed(110.0), .Fixed(36.0), v.style(if a.dark { on } else { off }), .Dark(true))
-            v.describe_radio(a.dark)
+    drawer(a, k, mut v, EDGE, SETTINGS_W, a.t(W_SETTINGS), a.theme_text()) { mut v =>
+        let title = v.style(ink(k.ink_soft, 14.0, FACE_SEMI))
+        let cell = (SETTINGS_W - 38.0 - 14.0 - 16.0) / 3.0
+        v.scroll("all", ui.Box { h: .Fixed(std.num.min(a.h - EDGE - TOP_H - 130.0, 620.0)), gap: 12.0, pad: ui.Insets { left: 0.0, right: 14.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("mode", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("name", a.t(W_THEME_MODE_LABEL), .Fill, .Hug, title)
+                v.button_box("light", a.t(W_THEME_MODE_LIGHT), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, !a.taste.dark, FACE_TEXT)), .Dark(false))
+                v.describe_radio(!a.taste.dark)
+                v.button_box("dark", a.t(W_THEME_MODE_DARK), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, a.taste.dark, FACE_TEXT)), .Dark(true))
+                v.describe_radio(a.taste.dark)
+            }
+            v.text("themes", a.t(W_THEME_LABEL), title)
+            for r in 0..(THEME_COUNT + 2) / 3 {
+                v.row("t${r}", ui.Box { gap: 8.0 }) { mut v =>
+                    for i in r * 3..std.num.min(r * 3 + 3, THEME_COUNT) {
+                        let look = quasselglow.look(i, a.taste.dark)
+                        let on = i == a.taste.theme
+                        v.row("p${i}", ui.Box { w: .Fixed(cell), h: .Fixed(34.0), align: .Center, gap: 7.0, style: v.style(option_style(k, on, FACE_TEXT)) }) { mut v =>
+                            // The theme's own panel, with its accent inside.
+                            v.row("swatch", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(look.shell)), border: .Some(rgb(look.edge)), border_w: 1.0, radius: 9.0 }) }) { mut v =>
+                                v.rect("dot", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(rgb(look.accent)), radius: 4.5 }) })
+                            }
+                            v.text("name", fit(a, a.words[quasselglow.theme_word(i)], cell - 44.0), v.style(ink(if on { k.accent } else { k.ink }, 13.0, FACE_TEXT)))
+                        }
+                        v.on_click(.Theme(i))
+                        v.describe_radio(on)
+                    }
+                }
+            }
+            v.text("notes", a.t(W_NOTIFICATIONS), title)
+            choice(k, mut v, "notify", a.t(W_NOTIFY_HINT), a.taste.notify, .Notify)
+            v.text("languages", a.t(W_LANGUAGE_LABEL), title)
+            for r in 0..(LANGUAGE_COUNT + 2) / 3 {
+                v.row("l${r}", ui.Box { gap: 8.0 }) { mut v =>
+                    for i in r * 3..std.num.min(r * 3 + 3, LANGUAGE_COUNT) {
+                        v.button_box("g${i}", quasselglow.language_name(i), .Fixed(cell), .Fixed(34.0), v.style(option_style(k, i == a.language, name_face(i))), .Language(i))
+                        v.describe_radio(i == a.language)
+                    }
+                }
+            }
         }
     }
 }
 
 priv fn draw_editor(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    drawer(k, mut v, a.w - EDGE - 500.0, 500.0, "Edit connection", "Update host, username and security settings") { mut v =>
+    drawer(a, k, mut v, a.w - EDGE - 500.0, 500.0, a.t(W_EDIT_CONNECTION), fit(a, a.words[W_CONNECTION_EDITOR_SUBTITLE], 420.0 - a.widths.text(a.words[W_CLOSE], true))) { mut v =>
         v.row("where", ui.Box { gap: 10.0 }) { mut v =>
-            v.text_field("host", "Host", a.host, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.host.value.is_empty())) }, { move c => .Host(move c) })
+            v.text_field("host", a.t(W_HOST), a.host, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.host.value.is_empty())) }, { move c => .Host(move c) })
             v.on_key(.Enter, ui.Mods {}, .Connect)
-            v.text_field("port", "Port", a.port, ui.FieldSpec { w: .Fixed(96.0), h: .Fixed(36.0), style: v.style(input(k, a.port.value.is_empty())) }, { move c => .Port(move c) })
+            v.text_field("port", a.t(W_PORT), a.port, ui.FieldSpec { w: .Fixed(96.0), h: .Fixed(36.0), style: v.style(input(k, a.port.value.is_empty())) }, { move c => .Port(move c) })
             v.on_key(.Enter, ui.Mods {}, .Connect)
         }
         v.row("who", ui.Box { gap: 10.0 }) { mut v =>
-            v.text_field("user", "Username", a.user, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.user.value.is_empty())) }, { move c => .User(move c) })
+            v.text_field("user", a.t(W_USERNAME), a.user, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.user.value.is_empty())) }, { move c => .User(move c) })
             v.on_key(.Enter, ui.Mods {}, .Connect)
             draw_secret(a, k, mut v)
         }
         v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
-            choice(k, mut v, "remember", "Remember login", a.remember, .Remember)
-            choice(k, mut v, "start", "Connect on startup", a.on_start, .OnStart)
-            choice(k, mut v, "again", "Reconnect automatically", a.again, .Again)
-            choice(k, mut v, "trust", "Allow insecure TLS (self-signed certificate)", a.trust, .Trust)
+            choice(k, mut v, "remember", a.t(W_REMEMBER_LOGIN), a.remember, .Remember)
+            choice(k, mut v, "start", a.t(W_AUTO_CONNECT_ON_STARTUP), a.on_start, .OnStart)
+            choice(k, mut v, "again", a.t(W_AUTO_RECONNECT), a.again, .Again)
+            choice(k, mut v, "trust", a.t(W_ALLOW_INSECURE_TLS), a.trust, .Trust)
         }
         if !a.warning.is_empty() { v.text("warning", fit(a, a.warning, 460.0), v.style(ink(k.rust, 14.0, FACE_TEXT))) }
         if !a.notice.is_empty() && a.link == 0 { v.text("notice", a.notice, v.style(ink(k.rust, 14.0, FACE_TEXT))) }
-        v.button_styled("go", "Connect", v.style(solid(k.accent)), .Connect)
+        v.button_styled("go", a.t(W_CONNECT), v.style(solid(k.accent)), .Connect)
     }
 }
 
@@ -406,7 +491,7 @@ priv fn draw_secret(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quas
     if a.secret_focused { dots.push("|") }
     let empty = dots.is_empty()
     v.row("pass", ui.Box { h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { border: .Some(rgb(if a.secret_focused { k.accent } else { k.edge })), ..input(k, false) }) }) { mut v =>
-        v.text("dots", if empty { "Password" } else { dots }, v.style(ink(if empty { k.ink_soft } else { k.ink }, 14.0, FACE_TEXT)))
+        v.text("dots", if empty { a.t(W_PASSWORD) } else { dots }, v.style(ink(if empty { k.ink_soft } else { k.ink }, 14.0, FACE_TEXT)))
     }
     v.on_input { move e =>
         match move e.kind {
@@ -426,7 +511,7 @@ priv fn draw_secret(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quas
 }
 
 pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
-    let k = quasselglow.look(a.dark)
+    let k = quasselglow.look(a.taste.theme, a.taste.dark)
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
         v.col("window", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(EDGE) }) { mut v =>
             draw_top(a, k, mut v)
@@ -439,8 +524,123 @@ pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
         }
         if a.settings_open { draw_settings(a, k, mut v) }
         if a.edit_open { draw_editor(a, k, mut v) }
+        if a.menu is .Some(m) { draw_menu(a, k, mut v, m) }
     }
     v.key(.PageUp, ui.Mods {}, .Page(-1.0))
     v.key(.PageDown, ui.Mods {}, .Page(1.0))
     v.key(.End, ui.Mods { cmd: true }, .End)
+}
+
+priv const MENU_ROW: f32 = 32.0
+
+/// The context menu of a buffer or a user, kept inside the window.
+priv fn draw_menu(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, m: quasselglow.Menu) {
+    let items: Vec<(u64, quasselglow.Act)> = []
+    let split: u64 = 0
+    if !m.nick.is_empty() {
+        items = [(W_GIVE_OP, .Op), (W_REMOVE_OP, .Deop), (W_GIVE_VOICE, .Voice), (W_REMOVE_VOICE, .Devoice), (W_KICK, .Kick), (W_BAN, .Ban), (W_KICK_BAN, .KickBan)]
+        split = 4
+    } else if a.session.buffer_at(m.buffer) is .Some(ix) {
+        items.push((W_MARK_AS_READ, .MarkRead))
+        if a.session.buffers[ix].info.kind == 2 { items.push((W_REJOIN_CHANNEL, .Rejoin)); items.push((W_LEAVE_CHANNEL, .Leave)); split = 1 }
+        if a.session.buffers[ix].info.kind == 4 { items.push((W_WHOIS, .Whois)); items.push((W_CLOSE_CHAT, .CloseChat)); split = 1 }
+    }
+    let warn = if m.sure is .Some(_) { a.widths.wrap(a.words[W_DELETE_HINT], 268.0) } else { [] }
+    let w: f32 = if m.sure is .Some(_) { 300.0 } else { 160.0 }
+    for i in items { w = std.num.max(w, a.widths.text(a.words[i.0], false) + 40.0) }
+    let h = if m.sure is .Some(_) { 104.0 + warn.len().to_f32() * LINE_PT } else { items.len().to_f32() * MENU_ROW + 12.0 + (if split > 0 { 9.0 } else { 0.0 }) }
+    let left = std.num.max(std.num.min(m.x, a.w - w - 8.0), 8.0)
+    let top = std.num.max(std.num.min(m.y, a.h - h - 8.0), 8.0)
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move e => match e.kind { .Down { .. } => .Send(.Dismiss), _ => .Pass } }
+        v.decorative()
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let shell = ui.Style { overlay: true, radius: 10.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, clip_children: false, ..card(k, 5.0, 5.0) }
+            if m.sure is .Some(act) {
+                v.col("ask", ui.Box { w: .Fixed(w), gap: 10.0, style: v.style(ui.Style { pad: ui.Insets.all(15.0), ..shell }) }) { mut v =>
+                    let word = if act == .Leave { W_LEAVE_CHANNEL } else { W_CLOSE_CHAT }
+                    v.text("title", a.t(word), v.style(ink(k.ink, 15.0, FACE_SEMI)))
+                    v.col("why", ui.Box {}) { mut v =>
+                        for i in 0..warn.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => v.text("w", a.words[W_DELETE_HINT][warn[i].from..warn[i].to], v.style(ink(k.ink_soft, 14.0, FACE_TEXT))) } }
+                    }
+                    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                        v.button_styled("yes", a.t(word), v.style(solid(k.rust)), .Sure)
+                        v.button_styled("no", a.t(W_CANCEL), v.style(ui.Style { radius: 8.0, ..pill(k) }), .Dismiss)
+                    }
+                }
+                return
+            }
+            v.col("items", ui.Box { w: .Fixed(w), style: v.style(shell) }) { mut v =>
+                let look = v.style(ui.Style { pad: ui.Insets.xy(12.0, 6.0), radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(k.sky)), text_align: .Some(.Left), ..ink(k.ink, 14.0, FACE_TEXT) })
+                for i in 0..items.len() {
+                    if i == split && split > 0 {
+                        v.col("gap", ui.Box { h: .Fixed(9.0), pad: ui.Insets.xy(6.0, 4.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(k.edge)) }) }) }
+                    }
+                    v.button_box("i${i}", a.t(items[i].0), .Fill, .Fixed(MENU_ROW), look, .Do(items[i].1))
+                }
+            }
+        }
+    }
+}
+
+/// The window of one DCC conversation.
+pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg>) {
+    let k = quasselglow.look(a.taste.theme, a.taste.dark)
+    let .Some(at) = a.talk_at(id) else { return }
+    let t = a.talks.get_view(at) ?? return
+    let up = t.state == .Connected
+    let state = match t.state {
+        .Connecting => a.t(W_DCC_CONNECTING)
+        .Connected => a.t(W_DCC_CONNECTED)
+        .Closed => a.t(W_DCC_DISCONNECTED)
+        .Failed => quasselglow.fill(a.t(W_DCC_FAILED), t.error)
+    }
+    v.col("talk", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(74.0), gap: 12.0 }) { mut v =>
+            let room = t.w - 80.0 - a.widths.text(a.words[W_DCC_DISCONNECT], true)
+            v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+                v.text("title", fit(a, "DCC · ${t.offer.nick}", room * 0.7), v.style(ink(k.ink, 20.0, FACE_BOLD)))
+                v.text("where", t.offer.endpoint(), v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
+                v.text("state", fit(a, state, room), v.style(ink(k.ink, 14.0, FACE_TEXT)))
+            }
+            if up || t.state == .Connecting { v.button_styled("stop", a.t(W_DCC_DISCONNECT), v.style(solid(k.rust)), .TalkStop(id)) }
+        }
+        v.col("out", ui.Box { h: .Fixed(t.view_h() + 24.0), style: v.style(ui.Style { radius: 10.0, ..card(k, 12.0, 11.0) }) }) { mut v =>
+            let shown = t.list.shown()
+            v.list("rows", ui.Box { h: .Fixed(t.view_h()) }, shown) { mut v =>
+                for r in shown.first..shown.end {
+                    let row = t.rows.get_view(r) ?? return
+                    v.row_ix(r, ui.Box { h: .Fixed(TALK_LINE) }) { mut v =>
+                        for i in 0..row.spans.len() { draw_span(k, mut v, i, row.spans[i], a.cell) }
+                    }
+                }
+            }
+            v.on_input { move e =>
+                match e.kind {
+                    .Wheel { dy, precise, .. } => .Send(.TalkWheel(id, if precise { dy } else { dy * 2.5 }))
+                    _ => .Pass
+                }
+            }
+        }
+        v.row("composer", ui.Box { h: .Fixed(40.0), gap: 8.0 }) { mut v =>
+            v.text_field("draft", a.t(W_DCC_INPUT), t.draft, ui.FieldSpec { h: .Fixed(40.0), style: v.style(ui.Style { font: font(14.0, FACE_MONO), ..input(k, t.draft.value.is_empty()) }) }, { move c => .TalkDraft(id, move c) })
+            v.on_key(.Enter, ui.Mods {}, .TalkSend(id))
+            v.on_key(.Up, ui.Mods {}, .TalkRecall(id, true))
+            v.on_key(.Down, ui.Mods {}, .TalkRecall(id, false))
+            v.button_box("send", a.t(W_SEND), .Fixed(112.0), .Fixed(40.0), v.style(ui.Style { text_align: .Some(.Center), ..solid(if up { k.accent } else { k.ink_soft }) }), .TalkSend(id))
+        }
+    }
+}
+
+priv fn draw_span(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, i: u64, s: quasselglow.Span, cell: f32) {
+    let fg = if s.paint.fg == NONE { k.ink } else { s.paint.fg }
+    let bg = if s.paint.bg == NONE { k.panel } else { s.paint.bg }
+    let (pen, paper) = if s.paint.reverse { (bg, fg) } else { (fg, bg) }
+    let n: f32 = 0.0
+    for _c in s.text.chars() { n += 1.0 }
+    let look = v.style(ui.Style { color: .Some(rgb(pen)), font: ui.Font { line_height: TALK_LINE, trim_line_height: false, ..font(14.0, if s.paint.bold { FACE_MONO_BOLD } else { FACE_MONO }) }, skip_text_measure: true })
+    let back = v.style(ui.Style { bg: .Some(rgb(paper)) })
+    v.row_ix(i, ui.Box { w: .Fixed(n * cell), h: .Fixed(TALK_LINE), style: back }) { mut v => v.text_box("s", s.text, .Fixed(n * cell + 4.0), .Fixed(TALK_LINE), look) }
 }

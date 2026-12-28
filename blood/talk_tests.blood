@@ -1,0 +1,128 @@
+namespace quasselglow
+
+priv fn said(text: str, flags: u8, kind: u64) -> quasselglow.qt.Message {
+    let b = quasselglow.qt.BufferInfo { id: 9, network: 1, kind: 4, group: 0, name: "openmud" }
+    quasselglow.qt.Message { id: 1, time: 0, kind, flags, buffer: b, sender: "openmud!u@h", text: text.clone() }
+}
+
+priv fn offered(text: str) -> str { match quasselglow.offer_in(said(text, 0, 1)) { .Some(o) => "${o.nick} ${o.endpoint()}", .None => "" } }
+
+test "active chat offers are recognised" {
+    assert offered("\u{1}DCC CHAT chat 1557997490 5060\u{1}") == "openmud 92.221.39.178:5060"
+    assert offered("DCC CHAT chat 92.221.39.178 5060") == "openmud 92.221.39.178:5060"
+    assert offered("dcc chat CHAT 2001:db8::1 5060") == "openmud [2001:db8::1]:5060"
+    assert offered("DCC CHAT \"chat\" 2130706433 5060") == "openmud 127.0.0.1:5060"
+    assert offered("\u{2}\u{1}DCC CHAT chat 1557997490 5060\u{1}\u{F}") == "openmud 92.221.39.178:5060"
+    assert offered("DCC CHAT chat ::ffff:10.0.0.2 1") == "openmud 10.0.0.2:1"
+}
+
+test "malformed and unreachable offers are not" {
+    for bad in [
+        "DCC SEND chat 1557997490 5060", "DCC CHAT chat 1557997490 0", "DCC CHAT chat 1557997490 65536", "DCC CHAT chat 1557997490 -1"
+        "DCC CHAT chat 4294967296 5060", "DCC CHAT chat 0 5060", "DCC CHAT chat 4294967295 5060", "DCC CHAT chat ff02::1 5060", "DCC CHAT chat :: 5060"
+        "DCC CHAT chat ::ffff:e000:1 5060", "DCC CHAT chat 224.0.0.1 5060", "DCC CHAT chat 1.2.3 5060", "DCC CHAT chat 1.2.3.256 5060"
+        "DCC CHAT chat example.com 5060", "DCC CHAT other 1557997490 5060", "You should type DCC CHAT chat 1557997490 5060", "\u{1}DCC CHAT chat 1557997490 5060"
+    ] { assert offered(bad) == "" }
+    // Our own, an ignored user's, and one in an action.
+    assert quasselglow.offer_in(said("DCC CHAT chat 1557997490 5060", 1, 1)) is .None
+    assert quasselglow.offer_in(said("DCC CHAT chat 1557997490 5060", 0x20, 1)) is .None
+    assert quasselglow.offer_in(said("DCC CHAT chat 1557997490 5060", 0, 4)) is .None
+}
+
+test "only a live offer can be answered" {
+    let s = quasselglow.session.Session.start("", "", "")
+    s.add_line(said("DCC CHAT chat 1557997490 5060", 0, 1), false)
+    assert s.offers.is_empty()
+    let m = said("DCC CHAT chat 1557997490 5060", 0, 1)
+    m.id = 2
+    s.add_line(m, true)
+    assert s.offers == [2]
+    let w = quasselglow.Widths.guess()
+    let closed = quasselglow.row_of(m, w, 900.0, 0, "Shares your address")
+    let open = quasselglow.row_of(m, w, 900.0, 0, "Shares your address", true)
+    assert closed.lines[0].text == "DCC CHAT · 92.221.39.178:5060" && closed.hint == ["Shares your address"]
+    assert open.height() == closed.height() + ANSWER_H
+}
+
+/// Everything painted, as `text[fg,bg,bold]` with one line of the result per line fed.
+priv fn painted(parts: Vec<str>) -> str {
+    let p = quasselglow.Painter.new()
+    let lines: Vec<quasselglow.Strip> = []
+    for x in parts { p.feed(std.bytes.of_str(x).view_of(), mut lines) }
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("|") }
+        for s in lines[i].spans {
+            let plain = s.paint == quasselglow.Paint {}
+            out.push(if plain { s.text } else { "<${s.text}:${s.paint.fg == 0xFF0000}${s.paint.bg == 0x00007F}${s.paint.bold}>" })
+        }
+    }
+    out
+}
+
+test "colours survive being split between reads, and end with the line" {
+    assert painted(["a\u{3}0", "4,0", "2rød\nb"]) == "a<rød:truetruefalse>|b"
+    assert painted(["\u{3}4,x"]) == "<,x:truefalsefalse>"
+    assert painted(["\u{4}ff0000rød\u{F}svart"]) == "<rød:truefalsefalse>svart"
+    assert painted(["\u{4}ff00zz"]) == "ff00zz"
+    assert painted(["\u{2}fet\u{2} ikke"]) == "<fet:falsefalsetrue> ikke"
+}
+
+test "terminal commands are dropped, tabs line up" {
+    assert painted(["\u{1B}[1", ";31mhei\u{1B}]0;tittel\u{7} du\r\nx\ty"]) == "hei du|x       y"
+}
+
+test "a character split between reads is whole again" {
+    let p = quasselglow.Painter.new()
+    let lines: Vec<quasselglow.Strip> = []
+    let b = std.bytes.of_str("blå🦊")
+    for i in 0..b.len() { p.feed(b[i..i + 1], mut lines) }
+    assert lines.len() == 1 && lines[0].spans.len() == 1 && lines[0].spans[0].text == "blå🦊"
+}
+
+test "rows break after spaces and keep every character" {
+    let line = quasselglow.Strip { spans: [quasselglow.Span { text: "en to ", paint: quasselglow.Paint {} }, quasselglow.Span { text: "tre firefirefire", paint: quasselglow.Paint { fg: 1 } }] }
+    let texts: Vec<str> = []
+    for r in line.rows(8) { let t = ""; for s in r.spans { t.push(s.text) }; texts.push(move t) }
+    assert texts == ["en to ", "tre ", "firefire", "fire"]
+    assert quasselglow.Strip {}.rows(8).len() == 1
+}
+
+priv fn seen(t: quasselglow.Talk) -> str {
+    let out = ""
+    for r in t.rows { for s in r.spans { out.push(s.text) }; out.push("|") }
+    out
+}
+
+test "a login is sent but neither shown nor remembered" {
+    let t = quasselglow.Talk.new(1, quasselglow.Offer { nick: "a", address: "127.0.0.1", port: 1 })
+    t.state = .Connected
+    for text in ["look", "!login ola hemmelig", "  !LOGIN\tola\themmelig", "/login ola hemmelig"] {
+        t.draft.set(text)
+        t.say(8.0)
+    }
+    assert t.out.len() == 5 + 20 + 22 + 20
+    assert !seen(t).contains("hemmelig") && seen(t).contains("> !LOGIN ••••") && seen(t).starts_with("> look|")
+    t.recall(true)
+    assert t.draft.value == "look"
+    t.recall(false)
+    assert t.draft.value == ""
+}
+
+test "the scrollback has an end" {
+    let t = quasselglow.Talk.new(1, quasselglow.Offer { nick: "a", address: "127.0.0.1", port: 1 })
+    let block = "abcdefghi\n".repeat(5000)
+    for _i in 0..6 { t.show(std.bytes.of_str(block).view_of(), 8.0) }
+    assert t.rows.len() > 19_000 && t.rows.len() <= 20_001
+}
+
+test "a reader at the end stays there when the window shrinks" {
+    let t = quasselglow.Talk.new(1, quasselglow.Offer { nick: "a", address: "127.0.0.1", port: 1 })
+    t.show(std.bytes.of_str("abc\n".repeat(200)).view_of(), 8.0)
+    t.resized(500.0, 400.0, 8.0)
+    assert t.list.offset() + ui.engine.units(t.view_h()) == t.list.rows.total()
+    let _ = t.list.scroll_by(-500.0)
+    let before = t.list.offset()
+    t.show(std.bytes.of_str("mer\n").view_of(), 8.0)
+    assert t.list.offset() == before
+}

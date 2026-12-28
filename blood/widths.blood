@@ -26,6 +26,12 @@ pub fn Widths.read(window: u64) -> quasselglow.Widths needs { ui.WindowHost } {
 
 pub fn Widths.char(w: quasselglow.Widths, c: u32, bold: bool) -> f32 {
     // Emoji and wide scripts take up to about one and a half ems.
+    // Indic letters and combining signs, then the square scripts of East Asia.
+    if c >= 0x900 && c < 0xE00 {
+        let low = c & 0x7F
+        return if low < 4 || (low >= 0x3A && low <= 0x4F && low != 0x3D && low != 0x3E && low != 0x40) { 0.0 } else { FONT_PT * 0.72 }
+    }
+    if (c >= 0x1100 && c < 0x1200) || (c >= 0x2E80 && c < 0xFB00) { return FONT_PT }
     if c < FIRST || c >= LAST { return if c >= 0x2010 && c < 0x2027 { FONT_PT } else { FONT_PT * 1.4 } }
     if bold { w.bold[(c - FIRST).to_u64()] } else { w.regular[(c - FIRST).to_u64()] }
 }

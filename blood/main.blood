@@ -5,6 +5,31 @@ namespace quasselglow
 pub const FACE_TEXT: u8 = 16
 pub const FACE_SEMI: u8 = 17
 pub const FACE_BOLD: u8 = 18
+/// The system's fixed-width face.
+pub const FACE_MONO: u8 = 4
+pub const FACE_MONO_BOLD: u8 = 22
+/// For languages whose script Inter lacks: East Asian, Devanagari and Gurmukhi.
+pub const FACE_CJK: u8 = 19
+pub const FACE_DEVA: u8 = 20
+pub const FACE_GURU: u8 = 21
+
+/// The windows: the main one, and one for each DCC conversation.
+@derive(Copy, Eq)
+pub enum Win { Main, Talk(u64) }
+
+/// What a context menu can do.
+@derive(Copy, Eq)
+pub enum Act { MarkRead, Rejoin, Leave, Whois, CloseChat, Op, Deop, Voice, Devoice, Kick, Ban, KickBan }
+
+/// An open context menu, for a buffer, or for a user of the current channel when `nick` is set.
+pub struct Menu {
+    pub x: f32
+    pub y: f32
+    pub buffer: i64
+    pub nick: str = ""
+    /// The chosen action deletes history, and waits for a yes.
+    pub sure: Option<quasselglow.Act> = .None
+}
 
 pub enum Msg {
     Host(ui.FieldChange)
@@ -31,6 +56,24 @@ pub enum Msg {
     Edit
     Dismiss
     Dark(bool)
+    Theme(u64)
+    Language(u64)
+    Notify
+    BufferMenu(i64, f32, f32)
+    UserMenu(str, f32, f32)
+    Do(quasselglow.Act)
+    Sure
+    Accept(i64)
+    Decline(i64)
+    TalkDraft(u64, ui.FieldChange)
+    TalkSend(u64)
+    TalkRecall(u64, bool)
+    TalkNet(u64)
+    TalkWheel(u64, f32)
+    TalkSized(u64, ui.WindowInfo)
+    TalkStop(u64)
+    TalkClose(u64)
+    Quit
     Remember
     OnStart
     Again
@@ -86,7 +129,16 @@ pub struct App {
     pub people_for: (i64, u64)
     pub w: f32 = 1280.0
     pub h: f32 = 820.0
-    pub dark: bool = false
+    pub taste: quasselglow.Taste = quasselglow.Taste {}
+    pub taste_rev: u64 = 0
+    pub language: u64 = 5
+    pub words: Vec<str>
+    pub focused: bool = true
+    pub menu: Option<quasselglow.Menu> = .None
+    pub talks: Vec<quasselglow.Talk> = []
+    pub next_talk: u64 = 1
+    /// The width of a character in `FACE_MONO` at 14 points.
+    pub cell: f32 = 8.43
     pub show_users: bool = true
     pub settings_open: bool = false
     pub edit_open: bool = false
@@ -103,11 +155,19 @@ pub fn App.new(host: str, port: str, user: str, zone: i64) -> quasselglow.App {
     quasselglow.App {
         host: field(host), port: field(port), user: field(user), draft: ui.TextField {}
         session: quasselglow.session.Session.start("", "", ""), log: quasselglow.Log.empty(600.0, 500.0), zone
-        widths: quasselglow.Widths.guess(), people: ui.VList.from(16, 0, [], [], 500.0, 100.0), people_for: (0, 0)
+        widths: quasselglow.Widths.guess(), words: quasselglow.words_in(ENGLISH), people: ui.VList.from(16, 0, [], [], 500.0, 100.0), people_for: (0, 0)
     }
 }
 
 pub fn App.current_ix(a: quasselglow.App) -> Option<u64> { a.session.buffer_at(a.current) }
+
+/// The text `word` in the chosen language.
+pub fn App.t(a: quasselglow.App, word: u64) -> str { a.words[word].clone() }
+
+pub fn App.set_language(mut a: quasselglow.App, language: u64) {
+    a.language = language
+    a.words = quasselglow.words_in(language)
+}
 
 /// Lays the current buffer out from scratch: after switching, resizing, or a backlog.
 fn App.relayout(mut a: quasselglow.App) {
@@ -117,7 +177,7 @@ fn App.relayout(mut a: quasselglow.App) {
     a.refresh_people()
     match a.current_ix() {
         .Some(ix) => {
-            a.log = quasselglow.Log.build(a.session.buffers[ix].lines, a.widths, room, view, a.zone)
+            a.log = quasselglow.Log.build(a.session.buffers[ix].lines, a.widths, room, view, a.zone, a.words[W_DCC_OFFER_HINT], a.session.offers)
             a.shown_rev = a.session.buffers[ix].rev
         }
         .None => a.log = quasselglow.Log.empty(room, view)
@@ -145,14 +205,16 @@ priv fn App.refresh(mut a: quasselglow.App) {
         return
     }
     let .Some(ix) = a.current_ix() else { return }
-    a.session.buffers[ix].unread = 0
-    a.session.buffers[ix].mention = false
+    if a.focused {
+        a.session.buffers[ix].unread = 0
+        a.session.buffers[ix].mention = false
+    }
     a.refresh_people()
     let rev = a.session.buffers[ix].rev
     if rev == a.shown_rev { return }
     let n = a.session.buffers[ix].lines.len()
     if n == a.log.rows.len() + 1 && rev == a.shown_rev + 1 && n > 1 && a.session.buffers[ix].lines[n - 1].time >= a.session.buffers[ix].lines[n - 2].time {
-        if a.log.push(a.session.buffers[ix].lines[n - 1], a.widths, a.zone) {
+        if a.log.push(a.session.buffers[ix].lines[n - 1], a.widths, a.zone, a.words[W_DCC_OFFER_HINT], a.session.offers.contains(a.session.buffers[ix].lines[n - 1].id)) {
             a.shown_rev = rev
             return
         }
@@ -202,7 +264,7 @@ priv fn App.start_chore(mut a: quasselglow.App) needs { quasselglow.Desk } {
     while a.job == 0 && a.chores.len() > 0 {
         a.job = quasselglow.Desk.start(a.chores[0].op, std.bytes.of_str(a.chores[0].account), std.bytes.of_str(a.chores[0].secret))
         if a.job == 0 {
-            a.warning = "The keyring could not be used"
+            a.warning = a.t(W_KEYRING_UNUSABLE)
             a.next_chore()
         }
     }
@@ -228,7 +290,7 @@ priv fn App.chore_done(mut a: quasselglow.App) needs { quasselglow.Desk, quassel
     a.next_chore()
     if op == FIND {
         if state != 1 {
-            a.warning = "No saved password: ${text}"
+            a.warning = quasselglow.fill(a.t(W_NO_SAVED_PASSWORD), text)
             a.edit_open = a.link == 0
         } else if a.secret.is_empty() {
             a.secret = move text
@@ -240,8 +302,8 @@ priv fn App.chore_done(mut a: quasselglow.App) needs { quasselglow.Desk, quassel
         if state == 1 {
             // Unticked while the keyring was working: the entry goes again.
             if a.remember { a.kept = move account; a.prefs_rev += 1 } else { a.ask_keyring(FORGET, account, "") }
-        } else { a.warning = "The password was not saved: ${text}" }
-    } else if state != 1 { a.warning = "The saved password was not removed: ${text}" }
+        } else { a.warning = quasselglow.fill(a.t(W_PASSWORD_NOT_SAVED), text) }
+    } else if state != 1 { a.warning = quasselglow.fill(a.t(W_PASSWORD_NOT_REMOVED), text) }
     a.start_chore()
 }
 
@@ -269,12 +331,12 @@ pub fn App.connect(mut a: quasselglow.App) needs { quasselglow.Link } {
     a.warning = ""
     let port = std.num.parse_u64(a.port.value.trim()) ?? 0
     a.edit_open = true
-    if port == 0 || port > 65535 { a.notice = "The port must be between 1 and 65535"; return }
-    if a.user.value.trim().is_empty() || a.secret.is_empty() { a.notice = "Enter your username and password"; return }
+    if port == 0 || port > 65535 { a.notice = a.t(W_PORT_RANGE_ERROR); return }
+    if a.user.value.trim().is_empty() || a.secret.is_empty() { a.notice = a.t(W_ENTER_LOGIN); return }
     a.prefs_rev += 1
     a.dial()
     a.edit_open = a.link == 0
-    a.notice = if a.link == 0 { "Enter the address of your Quassel core" } else { "Connecting to ${a.host.value.trim()}" }
+    a.notice = if a.link == 0 { a.t(W_HOST_CANNOT_BE_EMPTY) } else { a.t(W_STATUS_CONNECTING) }
 }
 
 /// The link is gone. Tries again later if a session had been up, but never after the core has
@@ -315,7 +377,9 @@ pub fn App.pump(mut a: quasselglow.App, date: str) needs { quasselglow.Link, qua
         if a.session.phase == .Failed { break }
     }
     if a.session.phase == .Ready {
+        if a.current != 0 && a.current_ix() is .None { a.current = 0 }
         a.refresh()
+        a.announce()
         if !a.was_up || a.retrying {
             a.was_up = true
             a.retrying = false
@@ -324,9 +388,120 @@ pub fn App.pump(mut a: quasselglow.App, date: str) needs { quasselglow.Link, qua
         }
     }
     if !gone && !a.flush() { gone = true }
-    a.notice = a.session.status.clone()
-    if a.session.phase == .Failed { a.lost(a.session.status.clone(), a.session.buffers.is_empty()) }
-    else if gone { a.lost("Lost the connection to the core", false) }
+    a.notice = if a.session.status == "Disconnected by the core" { a.t(W_STATUS_DISCONNECTED_BY_CORE) } else { a.session.status.clone() }
+    if a.session.phase == .Failed { a.lost(a.notice.clone(), a.session.buffers.is_empty()) }
+    else if gone { a.lost(a.t(W_LINK_LOST), false) }
+}
+
+/// Tells the desktop about the newest mention or private message, if the user is elsewhere.
+priv fn App.announce(mut a: quasselglow.App) needs { quasselglow.Desk } {
+    let n = a.session.calls.len()
+    if n == 0 { return }
+    if a.taste.notify && !a.focused {
+        let nick = quasselglow.nick_of(a.session.calls[n - 1].sender)
+        let place = a.session.calls[n - 1].buffer.name.clone()
+        let title = if a.session.calls[n - 1].buffer.kind == 4 { nick } else { "${nick} · ${place}" }
+        quasselglow.Desk.notify(std.bytes.of_str(title), std.bytes.of_str(quasselglow.plain(a.session.calls[n - 1].text)))
+    }
+    a.session.calls.clear()
+}
+
+/// Sends an IRC command through the buffer the menu is for.
+priv fn App.act(mut a: quasselglow.App, act: quasselglow.Act, sure: bool) needs { quasselglow.Link } {
+    let (id, nick) = match a.menu { .Some(m) => (m.buffer, m.nick.clone()), .None => return }
+    let .Some(ix) = a.session.buffer_at(id) else { a.menu = .None; return }
+    if a.session.phase != .Ready { a.menu = .None; return }
+    if (act == .Leave || act == .CloseChat) && !sure {
+        if a.menu is .Some(m) { a.menu = .Some(quasselglow.Menu { x: m.x, y: m.y, buffer: id, sure: .Some(act) }) }
+        return
+    }
+    a.menu = .None
+    let name = a.session.buffers[ix].info.name.clone()
+    match act {
+        .MarkRead => { a.session.buffers[ix].unread = 0; a.session.buffers[ix].mention = false }
+        .Rejoin => a.session.say(ix, "/join ${name}")
+        .Leave => a.session.leave(ix)
+        .Whois => a.session.say(ix, "/whois ${name}")
+        .CloseChat => a.session.close_query(ix)
+        .Op => a.session.say(ix, "/mode ${name} +o ${nick}")
+        .Deop => a.session.say(ix, "/mode ${name} -o ${nick}")
+        .Voice => a.session.say(ix, "/mode ${name} +v ${nick}")
+        .Devoice => a.session.say(ix, "/mode ${name} -v ${nick}")
+        .Kick => a.session.say(ix, "/kick ${name} ${nick}")
+        .Ban => a.session.say(ix, "/mode ${name} +b ${nick}!*@*")
+        .KickBan => {
+            a.session.say(ix, "/mode ${name} +b ${nick}!*@*")
+            a.session.say(ix, "/kick ${name} ${nick}")
+        }
+    }
+    if a.current_ix() is .None { a.current = 0; a.refresh() }
+    let _ = a.flush()
+}
+
+/// Answers the DCC CHAT offer in message `id`; saying yes opens a window and connects.
+priv fn App.answer(mut a: quasselglow.App, id: i64, yes: bool) needs { quasselglow.Link } {
+    if !a.session.offers.contains(id) { return }
+    a.session.offers.retain { x => x != id }
+    if yes && a.current_ix() is .Some(ix) {
+        for i in 0..a.session.buffers[ix].lines.len() {
+            if a.session.buffers[ix].lines[i].id != id { continue }
+            if quasselglow.offer_in(a.session.buffers[ix].lines[i]) is .Some(o) {
+                let t = quasselglow.Talk.new(a.next_talk, quasselglow.Offer { nick: o.nick.clone(), address: o.address.clone(), port: o.port })
+                a.next_talk += 1
+                t.link = quasselglow.Link.dial(std.bytes.of_str(o.address), o.port)
+                if t.link == 0 { t.state = .Failed }
+                a.talks.push(move t)
+            }
+            break
+        }
+    }
+    a.relayout()
+}
+
+pub fn App.talk_at(a: quasselglow.App, id: u64) -> Option<u64> {
+    for i in 0..a.talks.len() { if a.talks[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn App.talk_over(mut a: quasselglow.App, i: u64, state: quasselglow.TalkState) needs { quasselglow.Link } {
+    if a.talks[i].link != 0 { quasselglow.Link.close(a.talks[i].link) }
+    a.talks[i].link = 0
+    a.talks[i].out.clear()
+    a.talks[i].state = state
+}
+
+/// Moves bytes both ways for one DCC conversation.
+priv fn App.talk_pump(mut a: quasselglow.App, i: u64) needs { quasselglow.Link } {
+    let link = a.talks[i].link
+    if link == 0 { return }
+    if a.talks[i].state == .Connecting {
+        let state = quasselglow.Link.state(link)
+        if state == 0 { return }
+        if state == 2 {
+            let why: Vec<u8> = Vec.filled<u8>(256, 0)
+            let n = quasselglow.Link.error(link, mut why)
+            a.talks[i].error = "${quasselglow.qt.text_lossy(why.view_of()[0..n])}."
+            a.talk_over(i, .Failed)
+            return
+        }
+        a.talks[i].state = .Connected
+    }
+    let raw: Vec<u8> = Vec.filled<u8>(65_536, 0)
+    // A peer that never stops talking must not hold the window up.
+    for _turn in 0..8 {
+        let n = quasselglow.Link.read(link, mut raw)
+        if n < 0 { a.talk_over(i, .Closed); return }
+        if n == 0 { break }
+        a.talks[i].show(raw.view_of()[0..n.to_u64()], a.cell)
+    }
+    while a.talks[i].out.len() > 0 {
+        let n = quasselglow.Link.write(link, a.talks[i].out.view_of())
+        if n < 0 { a.talk_over(i, .Closed); return }
+        if n == 0 { break }
+        let rest = a.talks[i].out.view_of()[n.to_u64()..a.talks[i].out.len()].to_vec()
+        a.talks[i].out.clear()
+        a.talks[i].out.push_bytes(rest)
+    }
 }
 
 /// False once the link is gone.
@@ -389,14 +564,14 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         }
         .Retry => { if a.retrying && a.link == 0 { a.dial(); if a.link == 0 { a.retrying = false } } }
         .Job => a.chore_done()
-        .Follow(url) => { a.warning = if quasselglow.Desk.browse(std.bytes.of_str(url)) == 1 { "" } else { "The browser could not be opened" } }
+        .Follow(url) => { a.warning = if quasselglow.Desk.browse(std.bytes.of_str(url)) == 1 { "" } else { a.t(W_BROWSER_FAILED) } }
         .Connect => a.connect()
         .Disconnect => {
             a.drop_link()
             a.was_up = false
             a.retrying = false
             a.session.phase = .Registering
-            a.notice = "Disconnected"
+            a.notice = a.t(W_STATUS_DISCONNECTED)
         }
         .Submit => {
             if a.session.phase == .Ready && a.current_ix() is .Some(ix) {
@@ -419,17 +594,44 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .Users => { a.show_users = !a.show_users; a.relayout() }
         .Settings => { a.settings_open = !a.settings_open; a.edit_open = false }
         .Edit => { a.edit_open = !a.edit_open; a.settings_open = false }
-        .Dismiss => { a.settings_open = false; a.edit_open = false }
-        .Dark(on) => a.dark = on
+        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else { a.settings_open = false; a.edit_open = false } }
+        .Dark(on) => { a.taste.dark = on; a.taste_rev += 1 }
+        .Theme(i) => { a.taste.theme = i; a.taste_rev += 1 }
+        .Language(i) => { a.taste.language = quasselglow.language_code(i); a.set_language(i); a.taste_rev += 1 }
+        .Notify => { a.taste.notify = !a.taste.notify; a.taste_rev += 1 }
+        .BufferMenu(id, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: id })
+        .UserMenu(nick, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: a.current, nick: move nick })
+        .Do(act) => a.act(act, false)
+        .Sure => { if a.menu is .Some(m) && m.sure is .Some(act) { a.act(act, true) } }
+        .Accept(id) => a.answer(id, true)
+        .Decline(id) => a.answer(id, false)
+        .TalkDraft(id, c) => { if a.talk_at(id) is .Some(i) { let _ = a.talks[i].draft.apply_change(c) } }
+        .TalkSend(id) => { if a.talk_at(id) is .Some(i) { a.talks[i].say(a.cell); a.talk_pump(i) } }
+        .TalkRecall(id, back) => { if a.talk_at(id) is .Some(i) { a.talks[i].recall(back) } }
+        .TalkNet(id) => { if a.talk_at(id) is .Some(i) { a.talk_pump(i) } }
+        .TalkWheel(id, dy) => { if a.talk_at(id) is .Some(i) { let _ = a.talks[i].list.scroll_by(dy) } }
+        .TalkSized(id, w) => { if a.talk_at(id) is .Some(i) && w.w > 0.0 && w.h > 0.0 && (w.w != a.talks[i].w || w.h != a.talks[i].h) { a.talks[i].resized(w.w, w.h, a.cell) } }
+        .TalkStop(id) => { if a.talk_at(id) is .Some(i) { a.talk_over(i, .Closed) } }
+        .TalkClose(id) => {
+            if a.talk_at(id) is .Some(i) {
+                a.talk_over(i, .Closed)
+                a.talks.retain { t => t.id != id }
+            }
+        }
+        .Quit => cmds.quit()
         .Net => a.pump(date)
         .Beat => {
             // A core that takes the connection and then says nothing gives up its place too.
             a.stalls = if a.session.phase == .Ready { 0 } else { a.stalls + 1 }
             if a.link == 0 { return }
             if a.stalls < 2 && a.session.heartbeat(wall_ms) { let _ = a.flush() }
-            else { a.lost("The core stopped answering", false) }
+            else { a.lost(a.t(W_CORE_SILENT), false) }
         }
         .Resized(i) => {
+            if i.focused != a.focused {
+                a.focused = i.focused
+                if a.focused && a.session.phase == .Ready { a.refresh() }
+            }
             // Zero until the window is up.
             if i.w > 0.0 && i.h > 0.0 && (i.w != a.w || i.h != a.h) {
                 a.w = i.w
@@ -468,7 +670,7 @@ pub fn App.demo(mut a: quasselglow.App, count: u64) {
     a.relayout()
 }
 
-/// Where the theme choice is kept: `~/.config/quasselglow/blood-theme`.
+/// Where the look, the language and the like are kept: `~/.config/quasselglow/blood-theme`.
 priv fn theme_file() -> Option<(str, str)> needs { std.sys.Env } {
     let dir = match std.sys.Env.var("XDG_CONFIG_HOME") {
         .Some(d) => d.clone()
@@ -477,16 +679,38 @@ priv fn theme_file() -> Option<(str, str)> needs { std.sys.Env } {
     .Some(("${dir}/quasselglow", "${dir}/quasselglow/blood-theme"))
 }
 
-priv fn save_theme(dark: bool) needs { std.sys.Env, std.sys.Fs } {
+priv fn save_taste(t: quasselglow.Taste) needs { std.sys.Env, std.sys.Fs } {
     let .Some((dir, file)) = theme_file() else { return }
     // A choice that cannot be saved still holds until the app closes.
     std.sys.Fs.make_dir_all(dir) ?? ()
-    std.sys.write_text(file, if dark { "dark" } else { "light" }) ?? ()
+    std.sys.write_text(file, t.to_text()) ?? ()
 }
 
-priv fn load_theme() -> bool needs { std.sys.Env, std.sys.Fs } {
-    let .Some((_dir, file)) = theme_file() else { return false }
-    (std.sys.Fs.read_text(file) ?? "").trim() == "dark"
+priv fn load_taste() -> quasselglow.Taste needs { std.sys.Env, std.sys.Fs } {
+    let .Some((_dir, file)) = theme_file() else { return quasselglow.Taste {} }
+    quasselglow.taste_of(std.sys.Fs.read_text(file) ?? "")
+}
+
+/// The language the user chose, or else the system's.
+priv fn starting_language(t: quasselglow.Taste) -> u64 needs { std.sys.Env } {
+    if !t.language.is_empty() { return quasselglow.language_of(t.language) }
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { return quasselglow.language_of(v) }
+    }
+    ENGLISH
+}
+
+/// A font that has the letters of `language`.
+priv fn family(language: u64) -> str {
+    match quasselglow.language_code(language) {
+        "ja" => "Noto Sans CJK JP"
+        "ko" => "Noto Sans CJK KR"
+        "zh_CN" => "Noto Sans CJK SC"
+        "hi" => "Noto Sans Devanagari"
+        "mr" => "Noto Sans Devanagari"
+        "pa" => "Noto Sans Gurmukhi"
+        _ => "Inter"
+    }
 }
 
 priv fn save_prefs(p: quasselglow.Prefs) -> bool needs { std.sys.Env, std.sys.Fs } {
@@ -507,23 +731,43 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
         let a = quasselglow.App.new("", "4242", "", zone)
-        a.dark = load_theme()
+        a.taste = load_taste()
+        a.set_language(starting_language(a.taste))
         let demo = args.len() == 2 && args[0] == "--demo"
         if demo { a.demo(std.num.parse_u64(args[1]) ?? 0) } else { a.recall(load_prefs()) }
-        let r = ui.app.Runner.open<ui.app.Main, quasselglow.Msg>()
+        let r = ui.app.Runner.open<quasselglow.Win, quasselglow.Msg>()
         defer r.close()
-        r.font(FACE_TEXT, "Inter", 0)
-        r.font(FACE_SEMI, "Inter", 2)
-        r.font(FACE_BOLD, "Inter", 3)
+        let shown = a.language
+        r.font(FACE_TEXT, family(shown), 0)
+        r.font(FACE_SEMI, family(shown), 2)
+        r.font(FACE_BOLD, family(shown), 3)
+        r.font(FACE_MONO_BOLD, "DejaVu Sans Mono", 3)
         let measured = false
-        let saved = a.dark
+        let scripts = false
+        let saved = a.taste_rev
         let saved_rev = a.prefs_rev
         while r.next(mut a, { s, mut sh =>
-            sh.window_with(ui.app.MAIN, "Quassel Glow", ui.app.WindowSpec {
+            let calling = s.session.calling()
+            sh.window_with(.Main, if calling > 0 { "(${calling}) Quassel Glow" } else { "Quassel Glow" }, ui.app.WindowSpec {
                 kind: .Standard { initial_size: ui.app.Size.new(1280.0, 820.0), min: .Some(ui.app.Size.new(920.0, 620.0)) }
-                theme: if s.dark { .Dark } else { .Light }
+                theme: if s.taste.dark { .Dark } else { .Light }
             })
             sh.on_change { i => .Resized(i) }
+            // The conversations close with the main window.
+            sh.on_close(.Quit)
+            for t in s.talks {
+                let id = t.id
+                sh.window_with(.Talk(id), "DCC · ${t.offer.nick}", ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.app.Size.new(860.0, 620.0), min: .Some(ui.app.Size.new(420.0, 300.0)) }
+                    theme: if s.taste.dark { .Dark } else { .Light }
+                })
+                sh.on_change { i => .TalkSized(id, i) }
+                sh.on_close(.TalkClose(id))
+                if t.link != 0 {
+                    sh.fd(quasselglow.Link.fd(t.link), .TalkNet(id))
+                    if t.out.len() > 0 { sh.every("talk${id}", std.time.millis(50), .TalkNet(id)) }
+                }
+            }
             if s.job != 0 { sh.fd(quasselglow.Desk.fd(s.job), .Job) }
             if s.retrying && s.link == 0 { sh.every("retry", std.time.seconds(5), .Retry) }
             if s.link != 0 {
@@ -531,23 +775,40 @@ pub fn main() -> u8 {
                 sh.every("beat", std.time.seconds(30), .Beat)
                 if s.linked && s.session.out.len() > 0 { sh.every("flush", std.time.millis(50), .Net) }
             }
-        }, { _id, s, mut v => s.draw(mut v) }, { mut s, move msg, mut cmds =>
+        }, { id, s, mut v => match id { .Main => s.draw(mut v), .Talk(t) => s.draw_talk(t, mut v) } }, { mut s, move msg, mut cmds =>
             let now = std.sys.Clock.wall()
             let days = std.time.civil_from_days(now.ns / 86_400_000_000_000)
             s.on(move msg, mut cmds, (now.ns / 1_000_000).to_u64(), std.time.format_date(days))
         }) {
-            if !measured && r.window_handle(ui.app.MAIN) != 0 {
+            if a.settings_open && !scripts {
+                scripts = true
+                r.font(FACE_CJK, "Noto Sans CJK JP", 0)
+                r.font(FACE_DEVA, "Noto Sans Devanagari", 0)
+                r.font(FACE_GURU, "Noto Sans Gurmukhi", 0)
+                r.wake_now()
+            }
+            if a.language != shown {
+                if family(shown) != family(a.language) {
+                    r.font(FACE_TEXT, family(a.language), 0)
+                    r.font(FACE_SEMI, family(a.language), 2)
+                    r.font(FACE_BOLD, family(a.language), 3)
+                }
+                shown = a.language
+                measured = false
+            }
+            if !measured && r.window_handle(.Main) != 0 {
                 measured = true
-                a.widths = quasselglow.Widths.read(r.window_handle(ui.app.MAIN))
+                a.widths = quasselglow.Widths.read(r.window_handle(.Main))
+                a.cell = ui.WindowHost.measure_text(r.window_handle(.Main), std.bytes.of_str("MMMMMMMMMM").view_of(), 14.0, FACE_MONO.to_u64(), "") / 10.0
                 a.relayout()
-                r.invalidate(ui.app.MAIN)
+                r.invalidate(.Main)
                 r.wake_now()
             }
             if a.prefs_rev != saved_rev {
                 saved_rev = a.prefs_rev
-                if !demo && !save_prefs(a.prefs()) { a.warning = "The connection settings could not be saved"; r.invalidate(ui.app.MAIN) }
+                if !demo && !save_prefs(a.prefs()) { a.warning = a.t(W_LOCAL_STATE_CONNECTION_PREFERENCES_SAVE_FAILED); r.invalidate(.Main) }
             }
-            if a.dark != saved { saved = a.dark; save_theme(saved) }
+            if a.taste_rev != saved { saved = a.taste_rev; save_taste(a.taste) }
         }
         if r.open_error_count() > 0 { 2 } else { 0 }
     }

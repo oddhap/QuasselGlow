@@ -1,6 +1,6 @@
-// Two desktop services: opening a web address in the user's browser, and keeping the login
-// password in the desktop keyring. libsecret is loaded only when a password is kept, so the
-// app neither links to it nor needs it. Keyring calls can wait on an unlock prompt, so each
+// Three desktop services: opening a web address in the user's browser, showing notifications,
+// and keeping the login password in the desktop keyring. libnotify and libsecret are loaded only
+// when they are used, so the app neither links to them nor needs them. Keyring calls can wait on an unlock prompt, so each
 // runs on its own thread and reports through an eventfd.
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -44,6 +44,85 @@ uint32_t qg_desk_browse(const uint8_t *url, size_t len) {
     pthread_t t;
     if (pthread_create(&t, NULL, reap, (void *)(intptr_t)pid) == 0) pthread_detach(t);
     return 1;
+}
+
+// One notification at a time: a new one takes the place of the last, and those that come while
+// the desktop is still busy with one are passed over for the newest.
+static struct {
+    pthread_mutex_t lock;
+    int busy, waiting;
+    char title[256], body[1024];
+} note = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+typedef struct List { void *data; struct List *next, *prev; } List;
+
+// Copies up to `cap - 1` bytes, never ending inside a character.
+static void copy_text(char *to, size_t cap, const uint8_t *from, size_t len) {
+    if (len >= cap) for (len = cap - 1; len > 0 && (from[len] & 0xC0) == 0x80;) len--;
+    memcpy(to, from, len);
+    to[len] = 0;
+}
+
+static void escape(char *to, size_t cap, const char *from) {
+    size_t n = 0;
+    for (; *from && n + 6 < cap; from++) {
+        const char *as = *from == '&' ? "&amp;" : *from == '<' ? "&lt;" : *from == '>' ? "&gt;" : NULL;
+        if (as) n += (size_t)sprintf(to + n, "%s", as);
+        else to[n++] = *from;
+    }
+    to[n] = 0;
+}
+
+// Only ever run by one thread at a time.
+static void show_note(const char *title, const char *body) {
+    static void *lib, *shown;
+    static int markup;
+    static void *(*make)(const char *, const char *, const char *);
+    static int (*update)(void *, const char *, const char *, const char *);
+    static int (*show)(void *, void **);
+    if (!lib) {
+        if (!(lib = dlopen("libnotify.so.4", RTLD_NOW | RTLD_LOCAL))) return;
+        int (*init)(const char *) = dlsym(lib, "notify_init");
+        List *(*caps)(void) = dlsym(lib, "notify_get_server_caps");
+        make = dlsym(lib, "notify_notification_new");
+        update = dlsym(lib, "notify_notification_update");
+        show = dlsym(lib, "notify_notification_show");
+        if (!init || !caps || !make || !update || !show || !init("Quassel Glow")) { make = NULL; return; }
+        for (List *c = caps(); c; c = c->next) if (strcmp(c->data, "body-markup") == 0) markup = 1;
+    }
+    if (!make) return;
+    char safe[6 * sizeof note.body];
+    if (markup) { escape(safe, sizeof safe, body); body = safe; }
+    if (shown) update(shown, title, body, NULL);
+    else shown = make(title, body, NULL);
+    if (shown) show(shown, NULL);
+}
+
+static void *note_work(void *arg) {
+    (void)arg;
+    char title[sizeof note.title], body[sizeof note.body];
+    pthread_mutex_lock(&note.lock);
+    while (note.waiting) {
+        note.waiting = 0;
+        memcpy(title, note.title, sizeof title);
+        memcpy(body, note.body, sizeof body);
+        pthread_mutex_unlock(&note.lock);
+        show_note(title, body);
+        pthread_mutex_lock(&note.lock);
+    }
+    note.busy = 0;
+    pthread_mutex_unlock(&note.lock);
+    return NULL;
+}
+
+void qg_desk_notify(const uint8_t *title, size_t title_len, const uint8_t *body, size_t body_len) {
+    pthread_mutex_lock(&note.lock);
+    copy_text(note.title, sizeof note.title, title, title_len);
+    copy_text(note.body, sizeof note.body, body, body_len);
+    note.waiting = 1;
+    pthread_t t;
+    if (!note.busy && pthread_create(&t, NULL, note_work, NULL) == 0) { note.busy = 1; pthread_detach(t); }
+    pthread_mutex_unlock(&note.lock);
 }
 
 enum { FIND = 1, KEEP = 2, FORGET = 3 };

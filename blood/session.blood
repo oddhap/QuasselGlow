@@ -23,6 +23,7 @@ pub enum Phase { Registering, LoggingIn, WaitingForSession, Ready, Failed }
 
 pub const MAX_FRAME: u64 = 67_108_864
 pub const BACKLOG: i64 = 500
+priv const IGNORED: u8 = 0x20
 priv const SYNC: u16 = 1
 priv const RPC: u16 = 2
 priv const INIT: u16 = 3
@@ -37,6 +38,12 @@ pub struct Session {
     /// Bytes for the core, length prefixes included.
     pub out: std.bytes.Bytes
     pub missed_heartbeats: u64 = 0
+    /// Messages that came in just now with a DCC CHAT offer nobody has answered yet.
+    pub offers: Vec<i64> = []
+    /// Mentions and private messages the app has not looked at yet.
+    pub calls: Vec<quasselglow.qt.Message> = []
+    /// Channels being left; the core drops them once it has seen us go.
+    priv leaving: Vec<i64> = []
     priv inbox: std.bytes.Bytes
     priv user: str
     priv password: str
@@ -206,6 +213,7 @@ priv fn Session.channel_at(s: quasselglow.session.Session, object: str) -> Optio
 }
 
 priv fn Session.put_buffer(mut s: quasselglow.session.Session, info: quasselglow.qt.BufferInfo) {
+    if s.leaving.contains(info.id) { return }
     match s.buffer_at(info.id) {
         .Some(i) => s.buffers[i].info = info.clone()
         .None => s.buffers.push(quasselglow.session.Buffer { info: info.clone() })
@@ -265,6 +273,7 @@ pub fn Session.heartbeat(mut s: quasselglow.session.Session, unix_ms: u64) -> bo
 
 /// Keeps `lines` ordered by id and free of repeats.
 pub fn Session.add_line(mut s: quasselglow.session.Session, m: quasselglow.qt.Message, live: bool) {
+    if s.leaving.len() > 0 && s.left(m) { return }
     s.put_buffer_if_new(m.buffer)
     let ix = s.buffer_at(m.buffer.id) ?? 0
     let lo: u64 = 0
@@ -279,7 +288,53 @@ pub fn Session.add_line(mut s: quasselglow.session.Session, m: quasselglow.qt.Me
     // `lo` is at most the length, so the insert cannot fail.
     s.buffers[ix].lines.insert(lo, m.clone()) ?? ()
     s.buffers[ix].rev += 1
-    if live && (m.kind == 1 || m.kind == 2 || m.kind == 4) && m.flags & 1 == 0 { s.buffers[ix].unread += 1; if m.flags & 2 != 0 { s.buffers[ix].mention = true } }
+    if !live || (m.kind != 1 && m.kind != 2 && m.kind != 4) || m.flags & 1 != 0 { return }
+    s.buffers[ix].unread += 1
+    if m.flags & 2 != 0 { s.buffers[ix].mention = true }
+    if m.flags & IGNORED != 0 { return }
+    if m.flags & 2 != 0 || s.buffers[ix].info.kind == 4 { s.calls.push(m.clone()) }
+    if quasselglow.offer_in(m) is .Some(_) { s.offers.push(m.id) }
+}
+
+/// True for a message in a channel being left. Our own part is the sign to remove the channel,
+/// and our own join means the user has changed their mind.
+priv fn Session.left(mut s: quasselglow.session.Session, m: quasselglow.qt.Message) -> bool {
+    let id = m.buffer.id
+    if !s.leaving.contains(id) { return false }
+    if m.flags & 1 != 0 && m.kind == 32 { s.leaving.retain { x => x != id }; return false }
+    if m.flags & 1 != 0 && m.kind == 64 { s.request_removal(id) }
+    true
+}
+
+priv fn Session.request_removal(mut s: quasselglow.session.Session, id: i64) {
+    let w = s.packed(SYNC, 4)
+    w.bytes("BufferSyncer")
+    w.bytes("")
+    w.bytes("requestRemoveBuffer")
+    w.buffer_id(id)
+    s.send(move w)
+}
+
+/// Closes a query for good: the core deletes it with its history.
+pub fn Session.close_query(mut s: quasselglow.session.Session, ix: u64) {
+    let id = s.buffers[ix].info.id
+    s.request_removal(id)
+    s.buffers.retain { b => b.info.id != id }
+}
+
+/// Parts a channel and, when the core confirms, deletes it with its history.
+pub fn Session.leave(mut s: quasselglow.session.Session, ix: u64) {
+    let id = s.buffers[ix].info.id
+    s.say(ix, "/part ${s.buffers[ix].info.name}")
+    s.leaving.push(id)
+    s.buffers.retain { b => b.info.id != id }
+}
+
+/// Buffers with a mention or an unread private message.
+pub fn Session.calling(s: quasselglow.session.Session) -> u64 {
+    let n: u64 = 0
+    for b in s.buffers { if b.mention || (b.info.kind == 4 && b.unread > 0) { n += 1 } }
+    n
 }
 
 priv fn Session.put_buffer_if_new(mut s: quasselglow.session.Session, info: quasselglow.qt.BufferInfo) {
@@ -301,6 +356,10 @@ priv fn Session.sync(mut s: quasselglow.session.Session, v: Vec<quasselglow.qt.V
                 if items[i] is .Msg(m) { s.add_line(m, false) }
             }
         }
+    } else if class == "BufferSyncer" && slot == "removeBuffer" && v.len() > 3 {
+        let id = v[3].int()
+        s.leaving.retain { x => x != id }
+        s.buffers.retain { b => b.info.id != id }
     } else if class == "IrcChannel" && v.len() > 3 {
         if s.channel_at(object) is .Some(ix) { s.channel_sync(ix, slot, v) }
     } else if class == "Network" && v.len() > 3 {

@@ -16,3 +16,32 @@ test "a damaged file gives the defaults" {
     let q = quasselglow.prefs_of("=\nnonsense\nport=\nfuture=1\n")
     assert q.port == "4242" && q.again && !q.remember
 }
+
+test "the look comes back as it was, also from the first version's file" {
+    let t = quasselglow.taste_of(quasselglow.Taste { theme: 7, dark: true, language: "nb", notify: false }.to_text())
+    assert t.theme == 7 && t.dark && t.language == "nb" && !t.notify
+    let old = quasselglow.taste_of("dark")
+    assert old.dark && old.theme == 0 && old.notify && old.language == ""
+    assert quasselglow.taste_of("theme=gone\n").theme == 0
+}
+
+test "system locales find their language" {
+    for (code, want) in [("nb_NO.UTF-8", "nb"), ("nn_NO", "nb"), ("no", "nb"), ("pt-BR", "pt_BR"), ("pt_PT.UTF-8", "pt"), ("en_GB.UTF-8", "en_GB"), ("en_AU", "en_US"), ("zh_TW", "zh_CN"), ("C.UTF-8", "en_US"), ("sr_RS@latin", "sr")] {
+        assert quasselglow.language_code(quasselglow.language_of(code)) == want
+    }
+}
+
+test "every language has every word" {
+    for i in 0..LANGUAGE_COUNT {
+        let words = quasselglow.words_in(i)
+        assert words.len() == WORD_COUNT
+        for w in words { assert !w.is_empty() }
+        for w in [W_USERS_COUNT_FORMAT, W_DCC_FAILED, W_NO_SAVED_PASSWORD] { assert words[w].contains("{0}") }
+        for w in [W_SESSION_SUMMARY_FORMAT, W_CONNECTION_SUMMARY_WITH_IDENTITY] { assert words[w].contains("{0}") && words[w].contains("{1}") }
+    }
+}
+
+test "what is filled in is not itself filled in" {
+    assert quasselglow.fill("{0} som {1}", "a{1}b", "c") == "a{1}b som c"
+    assert quasselglow.fill("{1}: {0}", "a", "b") == "b: a"
+}

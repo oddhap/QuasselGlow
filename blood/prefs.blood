@@ -43,3 +43,65 @@ pub fn prefs_of(text: str) -> quasselglow.Prefs {
     }
     p
 }
+
+/// How the user likes the window to look and behave.
+pub struct Taste {
+    pub theme: u64 = 0
+    pub dark: bool = false
+    /// Empty follows the system.
+    pub language: str = ""
+    pub notify: bool = true
+}
+
+pub fn Taste.to_text(t: quasselglow.Taste) -> str {
+    "theme=${quasselglow.theme_key(t.theme)}\nmode=${if t.dark { "dark" } else { "light" }}\nlanguage=${one_line(t.language)}\nnotify=${t.notify}\n"
+}
+
+pub fn taste_of(text: str) -> quasselglow.Taste {
+    let t = quasselglow.Taste {}
+    // The first version of the file held nothing but the mode.
+    if text.trim() == "dark" { t.dark = true }
+    for line in text.lines() {
+        let eq = line.find("=") ?? 0
+        if eq == 0 { continue }
+        let value = line[eq + 1..line.len()].trim().clone()
+        match line[0..eq] {
+            "theme" => { for i in 0..THEME_COUNT { if quasselglow.theme_key(i) == value { t.theme = i } } }
+            "mode" => t.dark = value == "dark"
+            "language" => t.language = move value
+            "notify" => t.notify = value != "false"
+            _ => {}
+        }
+    }
+    t
+}
+
+/// The language for a code such as `nb`, `nb_NO.UTF-8` or `pt-BR`; US English when there is none.
+pub fn language_of(code: str) -> u64 {
+    let end = code.find(".") ?? code.len()
+    let bare = code[0..end].clone().replace("-", "_").lower()
+    let cut = bare.find("_") ?? bare.len()
+    let base = match bare[0..cut] { "no" => "nb", "nn" => "nb", "zh" => "zh_cn", "en" => "en_us", _ => bare[0..cut].clone() }
+    let found = ENGLISH
+    for i in 0..LANGUAGE_COUNT {
+        let have = quasselglow.language_code(i).lower()
+        if have == bare { return i }
+        if have == base { found = i }
+    }
+    found
+}
+
+pub fn words_in(language: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in quasselglow.language_text(language).split("\n") { out.push(w.clone()) }
+    out
+}
+
+/// `{0}` and `{1}` in `text` replaced.
+pub fn fill(text: str, first: str, second: str = "") -> str {
+    // Split rather than replaced twice, so that what is put in is never itself read as a pattern.
+    let at = text.find("{0}") ?? return text.clone()
+    let head = text[0..at].clone().replace("{1}", second)
+    let tail = text[at + 3..text.len()].clone().replace("{1}", second)
+    "${head}${first}${tail}"
+}

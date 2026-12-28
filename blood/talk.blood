@@ -1,0 +1,361 @@
+/// DCC CHAT: offers in messages, and the direct, unencrypted conversation after accepting one.
+namespace quasselglow
+
+pub struct Offer { pub nick: str, pub address: str, pub port: u16 }
+
+pub fn Offer.endpoint(o: quasselglow.Offer) -> str { if o.address.contains(":") { "[${o.address}]:${o.port}" } else { "${o.address}:${o.port}" } }
+
+priv fn all_digits(s: str) -> bool {
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
+    !s.is_empty()
+}
+
+/// Four numbers as an address someone can be reached at: not 0.0.0.0, multicast or broadcast.
+priv fn dotted(a: u64, b: u64, c: u64, d: u64) -> Option<str> {
+    if a >= 224 || a + b + c + d == 0 { .None } else { .Some("${a}.${b}.${c}.${d}") }
+}
+
+/// The address in an offer: one decimal number, a dotted address, or IPv6.
+priv fn address_of(s: str) -> Option<str> {
+    if all_digits(s) {
+        let n = if s.len() > 10 { return .None } else { std.num.parse_u64(s) ?? return .None }
+        if n > 0xFFFFFFFF { return .None }
+        return dotted(n >> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255)
+    }
+    let low = s.lower()
+    if low.contains(":") {
+        if low.starts_with("::ffff:") && low.contains(".") { return address_of(low[7..low.len()]) }
+        let some = false
+        for b in std.bytes.of_str(low) {
+            if b != ':' && !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'f') { return .None }
+            if b != ':' && b != '0' { some = true }
+        }
+        return if !some || low.starts_with("ff") || low.starts_with("::ffff:") || low.len() > 39 { .None } else { .Some(move low) }
+    }
+    let parts: Vec<u64> = []
+    for p in low.split(".") {
+        if !all_digits(p) || p.len() > 3 { return .None }
+        let n = std.num.parse_u64(p) ?? 256
+        if n > 255 { return .None }
+        parts.push(n)
+    }
+    if parts.len() == 4 { dotted(parts[0], parts[1], parts[2], parts[3]) } else { .None }
+}
+
+/// The offer in `DCC CHAT chat <address> <port>`. Port zero is passive DCC, which needs another
+/// handshake and is not taken for one.
+pub fn offer_in(m: quasselglow.qt.Message) -> Option<quasselglow.Offer> {
+    if m.flags & 0x21 != 0 || (m.kind != 1 && m.kind != 2) || m.text.len() > 200 { return .None }
+    // A CTCP request that lost its end was cut short, and its port may be too.
+    let marks: u64 = 0
+    for b in std.bytes.of_str(m.text) { if b == 1 { marks += 1 } }
+    if marks % 2 != 0 { return .None }
+    let words: Vec<str> = []
+    for w in quasselglow.plain(m.text).split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.len() != 5 || words[0].upper() != "DCC" || words[1].upper() != "CHAT" { return .None }
+    if words[2].replace("\"", "").lower() != "chat" || !all_digits(words[4]) || words[4].len() > 5 { return .None }
+    let port = std.num.parse_u64(words[4]) ?? 0
+    let nick = quasselglow.nick_of(m.sender).clone()
+    if port == 0 || port > 65535 || nick.trim().is_empty() { return .None }
+    let address = address_of(words[3]) ?? return .None
+    .Some(quasselglow.Offer { nick, address, port: port.to_u16() })
+}
+
+/// How a piece of text looks; colours are 0xRRGGBB, or `NONE`.
+@derive(Copy, Eq, Show)
+pub struct Paint { pub fg: u32 = 0xFFFFFFFF, pub bg: u32 = 0xFFFFFFFF, pub bold: bool = false, pub reverse: bool = false }
+
+pub const NONE: u32 = 0xFFFFFFFF
+
+pub struct Span { pub text: str, pub paint: quasselglow.Paint }
+
+pub struct Strip { pub spans: Vec<quasselglow.Span> = [] }
+
+@derive(Copy, Eq)
+priv enum Scan { Text, Escape, Csi, Quoted, QuotedEscape, Fore, Back }
+
+/// Turns what a game sends into coloured lines: IRC colours are kept, terminal commands dropped.
+/// Codes and characters may be split between reads.
+pub struct Painter {
+    priv scan: Scan = .Text
+    priv paint: quasselglow.Paint = quasselglow.Paint {}
+    priv text: std.bytes.Bytes
+    /// The digits of a colour so far, and whether they are six hexadecimal ones.
+    priv code: str = ""
+    priv hex: bool = false
+    priv column: u64 = 0
+}
+
+pub fn Painter.new() -> quasselglow.Painter { quasselglow.Painter { text: std.bytes.Bytes.new() } }
+
+/// Ends the run of text in `line`, leaving a character that is still arriving for later.
+priv fn Painter.cut(mut p: quasselglow.Painter, mut line: quasselglow.Strip, whole: bool) {
+    let b = p.text.view_of()
+    let end = b.len()
+    if !whole {
+        let back: u64 = 0
+        while back < 3 && back < end && b[end - 1 - back] & 0xC0 == 0x80 { back += 1 }
+        if back < end {
+            let lead = b[end - 1 - back]
+            let need: u64 = if lead >= 0xF0 { 3 } else if lead >= 0xE0 { 2 } else if lead >= 0xC0 { 1 } else { 0 }
+            if need > back { end -= back + 1 }
+        }
+    }
+    if end == 0 { return }
+    let text = quasselglow.qt.text_lossy(b[0..end])
+    let rest = b[end..b.len()].to_vec()
+    p.text.clear()
+    p.text.push_bytes(rest)
+    let n = line.spans.len()
+    if n > 0 && line.spans[n - 1].paint == p.paint { line.spans[n - 1].text.push(text) }
+    else { line.spans.push(quasselglow.Span { text: move text, paint: p.paint }) }
+}
+
+priv fn number(s: str, hex: bool) -> u32 {
+    if !hex { return quasselglow.irc_color((std.num.parse_u64(s) ?? 99).to_u32()) }
+    let n: u32 = 0
+    for b in std.bytes.of_str(s) { n = n * 16 + (if b <= '9' { b - '0' } else { (b | 32) - 'a' + 10 }).to_u32() }
+    n
+}
+
+/// Reads one byte as part of a colour. False when the colour ended before it.
+priv fn Painter.color_byte(mut p: quasselglow.Painter, b: u8) -> bool {
+    let most: u64 = if p.hex { 6 } else { 2 }
+    let low = b | 32
+    if p.code.len() < most && ((b >= '0' && b <= '9') || (p.hex && low >= 'a' && low <= 'f')) { p.code.push_scalar(b.to_u32()); return true }
+    let good = if p.hex { p.code.len() == 6 } else { !p.code.is_empty() }
+    if p.scan == .Fore {
+        if !good {
+            p.paint.fg = NONE
+            p.paint.bg = NONE
+            p.text.push_str(p.code)
+        } else {
+            p.paint.fg = number(p.code, p.hex)
+            if b == ',' { p.code = ""; p.scan = .Back; return true }
+        }
+    } else if good { p.paint.bg = number(p.code, p.hex) }
+    else {
+        // A comma without a colour after it is just a comma.
+        p.text.push_byte(',')
+        p.text.push_str(p.code)
+    }
+    p.code = ""
+    p.scan = .Text
+    false
+}
+
+/// Adds `data` to `lines`, whose last line is the one being written.
+pub fn Painter.feed(mut p: quasselglow.Painter, data: [u8], mut lines: Vec<quasselglow.Strip>) {
+    if lines.is_empty() { lines.push(quasselglow.Strip {}) }
+    for b in data {
+        if (p.scan == .Fore || p.scan == .Back) && p.color_byte(b) { continue }
+        match p.scan {
+            .Escape => p.scan = if b == '[' { .Csi } else if b == ']' || b == 'P' || b == '^' || b == '_' { .Quoted } else { .Text }
+            .Csi => { if b >= 0x40 && b <= 0x7E { p.scan = .Text } }
+            .Quoted => { if b == 7 { p.scan = .Text } else if b == 27 { p.scan = .QuotedEscape } }
+            .QuotedEscape => p.scan = if b == '\\' { .Text } else { .Quoted }
+            _ => {
+                let last = lines.len() - 1
+                if b == 27 { p.scan = .Escape }
+                else if b == '\n' {
+                    p.cut(mut lines[last], true)
+                    p.paint = quasselglow.Paint {}
+                    p.column = 0
+                    lines.push(quasselglow.Strip {})
+                } else if b == '\t' {
+                    loop { p.text.push_byte(' '); p.column += 1; if p.column % 8 == 0 { break } }
+                } else if b >= 32 && b != 127 {
+                    p.text.push_byte(b)
+                    if b & 0xC0 != 0x80 { p.column += 1 }
+                } else if b == 2 || b == 3 || b == 4 || b == 15 || b == 22 {
+                    p.cut(mut lines[last], true)
+                    if b == 2 { p.paint.bold = !p.paint.bold }
+                    else if b == 22 { p.paint.reverse = !p.paint.reverse }
+                    else if b == 15 { p.paint = quasselglow.Paint {} }
+                    else { p.scan = .Fore; p.hex = b == 4; p.code = "" }
+                }
+            }
+        }
+    }
+    let last = lines.len() - 1
+    p.cut(mut lines[last], false)
+}
+
+priv fn char_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// `line` in rows of at most `columns` characters, broken after a space where there is one.
+pub fn Strip.rows(line: quasselglow.Strip, columns: u64) -> Vec<quasselglow.Strip> {
+    let all = ""
+    for s in line.spans { all.push(s.text) }
+    // Where each row starts, in bytes of the whole line.
+    let cuts: Vec<u64> = [0]
+    let at: u64 = 0
+    let used: u64 = 0
+    let space: u64 = 0
+    let since: u64 = 0
+    for c in all.chars() {
+        if used == columns {
+            if space > cuts[cuts.len() - 1] { cuts.push(space); used = since } else { cuts.push(at); used = 0; since = 0 }
+        }
+        at += char_len(c)
+        used += 1
+        since += 1
+        if c == ' ' { space = at; since = 0 }
+    }
+    cuts.push(at)
+    let out: Vec<quasselglow.Strip> = []
+    for r in 0..cuts.len() - 1 {
+        let row = quasselglow.Strip {}
+        let from: u64 = 0
+        for s in line.spans {
+            let a = std.num.max(from, cuts[r])
+            let z = std.num.min(from + s.text.len(), cuts[r + 1])
+            if a < z { row.spans.push(quasselglow.Span { text: s.text[a - from..z - from].clone(), paint: s.paint }) }
+            from += s.text.len()
+        }
+        out.push(move row)
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum TalkState { Connecting, Connected, Closed, Failed }
+
+pub const TALK_LINE: f32 = 18.0
+priv const KEPT_BYTES: u64 = 200_000
+priv const LONGEST: u64 = 8192
+
+/// One DCC conversation and its window.
+pub struct Talk {
+    pub id: u64
+    pub offer: quasselglow.Offer
+    pub link: u64 = 0
+    pub state: quasselglow.TalkState = .Connecting
+    pub error: str = ""
+    pub draft: ui.TextField
+    pub out: std.bytes.Bytes
+    pub list: ui.VList
+    pub rows: Vec<quasselglow.Strip> = []
+    pub w: f32 = 860.0
+    pub h: f32 = 620.0
+    priv painter: quasselglow.Painter
+    priv lines: Vec<quasselglow.Strip> = []
+    /// How many of `rows` belong to the last line, which may still grow.
+    priv tail: u64 = 0
+    priv laid: f32 = 100.0
+    priv history: Vec<str> = []
+    priv at: u64 = 0
+    priv saved: str = ""
+}
+
+pub fn Talk.new(id: u64, move offer: quasselglow.Offer) -> quasselglow.Talk {
+    quasselglow.Talk { id, offer: move offer, draft: ui.TextField {}, out: std.bytes.Bytes.new(), painter: quasselglow.Painter.new(), list: ui.VList.from(16, 0, [], [], 100.0, 100.0) }
+}
+
+pub fn Talk.view_h(t: quasselglow.Talk) -> f32 { std.num.max(t.h - 32.0 - 74.0 - 40.0 - 24.0 - 24.0, 40.0) }
+
+/// Characters across, for a face whose characters are all `cell` wide.
+pub fn Talk.columns(t: quasselglow.Talk, cell: f32) -> u64 { std.num.max((t.w - 32.0 - 28.0) / cell, 20.0).to_u64() }
+
+/// Lays the rows out again from line `from` on, staying at the end if that is where the reader was.
+priv fn Talk.lay(mut t: quasselglow.Talk, from: u64, cell: f32) {
+    let view = t.view_h()
+    // Judged by the height the rows were last laid out for: the window may just have shrunk.
+    let follow = t.list.offset() + ui.engine.units(t.laid + TALK_LINE) >= t.list.rows.total()
+    t.laid = view
+    let offset = t.list.offset()
+    let columns = t.columns(cell)
+    if from == 0 { t.rows.clear() } else { for _i in 0..t.tail { let _ = t.rows.pop() ?? quasselglow.Strip {} } }
+    for i in from..t.lines.len() {
+        let rows = t.lines[i].rows(columns)
+        t.tail = rows.len()
+        for r in rows { t.rows.push(r.clone()) }
+    }
+    let n = t.rows.len()
+    t.list = ui.VList.from(n + 16, 0, Vec.filled<i64>(n, ui.engine.units(TALK_LINE)), Vec.filled<bool>(n, false), view, 100.0)
+    let _ = t.list.scroll_to(if follow { t.list.rows.total() } else { offset })
+}
+
+pub fn Talk.resized(mut t: quasselglow.Talk, w: f32, h: f32, cell: f32) {
+    t.w = w
+    t.h = h
+    t.lay(0, cell)
+}
+
+pub fn Talk.show(mut t: quasselglow.Talk, data: [u8], cell: f32) {
+    let from = if t.lines.is_empty() { 0 } else { t.lines.len() - 1 }
+    t.painter.feed(data, mut t.lines)
+    let size: u64 = 0
+    let first = t.lines.len()
+    // The newest lines that fit in the scrollback.
+    while first > 0 {
+        size += 1
+        for s in t.lines[first - 1].spans { size += s.text.len() }
+        if size > KEPT_BYTES && first < t.lines.len() { break }
+        first -= 1
+    }
+    if first == 0 { t.lay(from, cell); return }
+    let kept: Vec<quasselglow.Strip> = []
+    for i in first..t.lines.len() { kept.push(t.lines[i].clone()) }
+    t.lines = move kept
+    t.lay(0, cell)
+}
+
+/// A line of the app's own, on a line by itself.
+pub fn Talk.note(mut t: quasselglow.Talk, text: str, cell: f32) {
+    let n = t.lines.len()
+    let fresh = n == 0 || t.lines[n - 1].spans.is_empty()
+    t.show(std.bytes.of_str(if fresh { "${text}\n" } else { "\n${text}\n" }).view_of(), cell)
+}
+
+/// `!login` and `/login` carry a password, which is neither shown nor remembered.
+priv fn secret_word(text: str) -> str {
+    let t = text.replace("\t", " ").trim().clone()
+    let end = t.find(" ") ?? t.len()
+    let word = t[0..end].lower()
+    if word == "!login" || word == "/login" { t[0..end].clone() } else { "" }
+}
+
+/// Queues the draft as one line. Everything goes to the peer as it is, slash commands included.
+pub fn Talk.say(mut t: quasselglow.Talk, cell: f32) {
+    let text = t.draft.value.clone()
+    if t.state != .Connected || text.len() > LONGEST || text.contains("\n") || text.contains("\r") { return }
+    t.out.push_str(text)
+    t.out.push_byte('\n')
+    let secret = secret_word(text)
+    // The echo is not the peer's text, so its codes are not read as colours.
+    t.note(if secret.is_empty() { "> ${quasselglow.plain(text)}" } else { "> ${secret} ••••" }, cell)
+    t.draft = ui.TextField {}
+    if secret.is_empty() && !text.is_empty() && (t.history.is_empty() || t.history[t.history.len() - 1] != text) { t.history.push(move text) }
+    if t.history.len() > 100 { let _ = t.history.remove(0) ?? "" }
+    t.at = t.history.len()
+    t.saved = ""
+}
+
+pub fn Talk.recall(mut t: quasselglow.Talk, back: bool) {
+    let n = t.history.len()
+    if back {
+        if t.at == 0 { return }
+        if t.at == n { t.saved = if secret_word(t.draft.value).is_empty() { t.draft.value.clone() } else { "" } }
+        t.at -= 1
+    } else {
+        if t.at >= n { return }
+        t.at += 1
+    }
+    t.draft.set(if t.at == n { t.saved.clone() } else { t.history[t.at].clone() })
+}
+
+priv const COLORS: [u32; 99] = [
+    0xFFFFFF, 0x000000, 0x00007F, 0x009300, 0xFF0000, 0x7F0000, 0x9C009C, 0xFC7F00, 0xFFFF00, 0x00FC00, 0x009393,
+    0x00FFFF, 0x0000FC, 0xFF00FF, 0x7F7F7F, 0xD2D2D2, 0x470000, 0x472100, 0x474700, 0x324700, 0x004700, 0x00472C,
+    0x004747, 0x002747, 0x000047, 0x2E0047, 0x470047, 0x47002A, 0x740000, 0x743A00, 0x747400, 0x517400, 0x007400,
+    0x007449, 0x007474, 0x004074, 0x000074, 0x4B0074, 0x740074, 0x740045, 0xB50000, 0xB56300, 0xB5B500, 0x7DB500,
+    0x00B500, 0x00B571, 0x00B5B5, 0x0063B5, 0x0000B5, 0x7500B5, 0xB500B5, 0xB5006B, 0xFF0000, 0xFF8C00, 0xFFFF00,
+    0xB2FF00, 0x00FF00, 0x00FFA0, 0x00FFFF, 0x008CFF, 0x0000FF, 0xA500FF, 0xFF00FF, 0xFF0098, 0xFF5959, 0xFFB459,
+    0xFFFF71, 0xCFFF60, 0x6FFF6F, 0x65FFC9, 0x6DFFFF, 0x59B4FF, 0x5959FF, 0xC459FF, 0xFF66FF, 0xFF59BC, 0xFF9C9C,
+    0xFFD39C, 0xFFFF9C, 0xE2FF9C, 0x9CFF9C, 0x9CFFDB, 0x9CFFFF, 0x9CD3FF, 0x9C9CFF, 0xDC9CFF, 0xFF9CFF, 0xFF94D3,
+    0x000000, 0x131313, 0x282828, 0x363636, 0x4D4D4D, 0x656565, 0x818181, 0x9F9F9F, 0xBCBCBC, 0xE2E2E2, 0xFFFFFF,
+]
+
+/// The colour behind an IRC colour number; `NONE` for 99, the default.
+pub fn irc_color(n: u32) -> u32 { if n < 99 { COLORS[n.to_u64()] } else { NONE } }

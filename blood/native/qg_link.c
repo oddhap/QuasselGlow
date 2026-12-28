@@ -1,4 +1,4 @@
-// TCP + OpenSSL link to a Quassel core. Name lookup, connect, the Quassel probe and the TLS
+// TCP + OpenSSL link to a Quassel core, or a plain TCP link to a DCC CHAT peer. Name lookup, connect, the Quassel probe and the TLS
 // handshake run on one short-lived thread; afterwards the socket is non-blocking and is only
 // touched by the caller's thread.
 #define _GNU_SOURCE
@@ -29,7 +29,7 @@ enum { TIMEOUT_MS = 15000 };
 
 typedef struct {
     atomic_int refs, state, cancelled;
-    int sock, ev, trust;
+    int sock, ev, trust, plain;
     uint16_t port;
     char host[256];
     char error[256];
@@ -67,7 +67,7 @@ static int fail_ssl(Link *l) {
 static int dial(Link *l) {
     char port[8];
     snprintf(port, sizeof port, "%u", l->port);
-    struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *list = NULL;
+    struct addrinfo hints = {.ai_socktype = SOCK_STREAM, .ai_flags = l->plain ? AI_NUMERICHOST : 0}, *list = NULL;
     int rc = getaddrinfo(l->host, port, &hints, &list);
     if (rc != 0) return fail(l, gai_strerror(rc));
     int last = ECONNREFUSED;
@@ -145,7 +145,7 @@ static void *run(void *arg) {
     sigemptyset(&pipe_only);
     sigaddset(&pipe_only, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &pipe_only, NULL);
-    int ok = dial(l) && probe(l) && secure(l);
+    int ok = dial(l) && (l->plain || (probe(l) && secure(l)));
     if (ok) fcntl(l->sock, F_SETFL, fcntl(l->sock, F_GETFL) | O_NONBLOCK);
     atomic_store(&l->state, ok ? READY : FAILED);
     uint64_t one = 1;
@@ -154,14 +154,15 @@ static void *run(void *arg) {
     return NULL;
 }
 
-uint64_t qg_link_open(const uint8_t *host, size_t len, uint16_t port, uint32_t trust) {
+static uint64_t start(const uint8_t *host, size_t len, uint16_t port, int trust, int plain) {
     if (len == 0 || len >= sizeof((Link *)0)->host || memchr(host, 0, len)) return 0;
     signal(SIGPIPE, SIG_IGN);
     Link *l = calloc(1, sizeof *l);
     if (!l) return 0;
     memcpy(l->host, host, len);
     l->port = port;
-    l->trust = trust != 0;
+    l->trust = trust;
+    l->plain = plain;
     l->sock = -1;
     l->ev = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     atomic_init(&l->refs, 2);
@@ -173,6 +174,15 @@ uint64_t qg_link_open(const uint8_t *host, size_t len, uint16_t port, uint32_t t
     }
     pthread_detach(t);
     return (uint64_t)(uintptr_t)l;
+}
+
+uint64_t qg_link_open(const uint8_t *host, size_t len, uint16_t port, uint32_t trust) {
+    return start(host, len, port, trust != 0, 0);
+}
+
+/// A plain connection to a numeric address, for DCC CHAT.
+uint64_t qg_link_dial(const uint8_t *address, size_t len, uint16_t port) {
+    return start(address, len, port, 0, 1);
 }
 
 uint32_t qg_link_state(uint64_t h) { return (uint32_t)atomic_load(&((Link *)(uintptr_t)h)->state); }
@@ -191,6 +201,11 @@ uint64_t qg_link_error(uint64_t h, uint8_t *out, size_t cap) {
     return n;
 }
 
+static int64_t plain_result(ssize_t n) {
+    if (n > 0) return n;
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : -1;
+}
+
 static int64_t io_result(Link *l, int n) {
     if (n > 0) return n;
     int why = SSL_get_error(l->ssl, n);
@@ -200,6 +215,7 @@ static int64_t io_result(Link *l, int n) {
 /// Bytes read, 0 when nothing is waiting, -1 once the link is gone.
 int64_t qg_link_read(uint64_t h, uint8_t *out, size_t cap) {
     Link *l = (Link *)(uintptr_t)h;
+    if (l->plain) return plain_result(recv(l->sock, out, cap, 0));
     ERR_clear_error();
     return io_result(l, SSL_read(l->ssl, out, cap > 1 << 20 ? 1 << 20 : (int)cap));
 }
@@ -207,6 +223,7 @@ int64_t qg_link_read(uint64_t h, uint8_t *out, size_t cap) {
 int64_t qg_link_write(uint64_t h, const uint8_t *data, size_t len) {
     Link *l = (Link *)(uintptr_t)h;
     if (len == 0) return 0;
+    if (l->plain) return plain_result(send(l->sock, data, len, MSG_NOSIGNAL));
     ERR_clear_error();
     return io_result(l, SSL_write(l->ssl, data, len > 1 << 20 ? 1 << 20 : (int)len));
 }

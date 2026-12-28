@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A tiny stand-in for a Quassel core, for tests: TLS with a throwaway self-signed certificate,
 one network, two channels, 40 backlog messages. User "test", password "test". Prints its port.
-A message containing "drop" makes it hang up. Options: --tls12, --port N, --password P, --mute (never answers)."""
-import socket, ssl, struct, subprocess, sys, tempfile, os
+A message containing "drop" makes it hang up; "later mention", "later pm" and "later offer PORT"
+send a mention, a private message or a DCC CHAT offer a second later. Commands are printed. Options: --tls12, --port N, --password P, --mute (never answers)."""
+import re, socket, ssl, struct, subprocess, sys, tempfile, time
 
 PASSWORD = sys.argv[sys.argv.index("--password") + 1] if "--password" in sys.argv else "test"
 u32 = lambda n: struct.pack(">I", n & 0xFFFFFFFF)
@@ -14,11 +15,14 @@ boolean = lambda x: v(1, bytes([x]))
 user = lambda name, body: v(127, ba(name + "\0") + body)
 lst = lambda items: v(9, u32(len(items)) + b"".join(items))
 mp = lambda d: v(8, u32(len(d)) + b"".join(qs(k) + x for k, x in d.items()))
-info = lambda i, name: u32(i) + u32(1) + struct.pack(">H", 2) + u32(0) + ba(name)
+info = lambda i, name, kind=2: u32(i) + u32(1) + struct.pack(">H", kind) + u32(0) + ba(name)
 info_raw = info(7, "#test")
 
-def message(i, text, flags=0):
-    return user("Message", struct.pack(">q", i) + u32(1760000000 + i) + u32(1) + bytes([flags]) + info_raw + ba("ola!o@h") + ba(text))
+def message(i, text, flags=0, place=info_raw, sender="ola!o@h", kind=1):
+    return user("Message", struct.pack(">q", i) + u32(1760000000 + i) + u32(kind) + bytes([flags]) + place + ba(sender) + ba(text))
+
+QUERY = info(9, "kari", 4)
+last = 40
 
 def reader(c):
     def exact(n):
@@ -45,7 +49,7 @@ def serve(raw, ctx):
     if qs("test") + v(12, ba("Password")) + S(PASSWORD) not in frame():
         return hand({"MsgType": S("ClientLoginReject"), "Error": S("Wrong user or password")})
     hand({"MsgType": S("ClientLoginAck")})
-    hand({"MsgType": S("SessionInit"), "SessionState": mp({"BufferInfos": lst([user("BufferInfo", info_raw), user("BufferInfo", info(8, "#annen"))]), "NetworkIds": lst([user("NetworkId", u32(1))]), "Identities": lst([])})})
+    hand({"MsgType": S("SessionInit"), "SessionState": mp({"BufferInfos": lst([user("BufferInfo", info_raw), user("BufferInfo", info(8, "#annen")), user("BufferInfo", QUERY)]), "NetworkIds": lst([user("NetworkId", u32(1))]), "Identities": lst([])})})
     while True:
         f = frame()
         kind = struct.unpack(">H", f[9:11])[0]
@@ -58,7 +62,22 @@ def serve(raw, ctx):
             packed(1, B("BacklogManager"), B(""), B("receiveBacklog"), user("BufferId", u32(7)), i32(-1), i32(-1), i32(500), i32(0), lst([message(i, f"melding {i} blåbær" + (" se https://example.org/en?a=1&b=2, ok" if i % 10 == 0 else "")) for i in range(40, 0, -1)]))
         elif kind == 2:
             if "drop".encode("utf-16-be") in f: raise EOFError
-            packed(2, B("2displayMsg(Message)"), message(41, "ekko", 0))
+            global last
+            text = f[f.index(b"\0\0\0\x0a\0", 60):][5:]
+            text = text[4:4 + struct.unpack(">i", text[:4])[0]].decode("utf-16-be")
+            print("said", text, flush=True)
+            say = lambda *a, **k: packed(2, B("2displayMsg(Message)"), message(*a, **k))
+            last += 1
+            if text.startswith("later"):
+                time.sleep(1)
+                if "mention" in text: say(last, "meg: ser du <dette> & det?", 2)
+                if "pm" in text: say(last, "hei på deg", 0, QUERY, "kari!k@h")
+                if "offer" in text: say(last, "\1DCC CHAT chat 2130706433 " + text.split()[-1] + "\1", 0, info_raw, "mud!m@h")
+            elif text.startswith("/part"): say(last, "", 1, info(8, "#annen") if "annen" in text else info_raw, "meg!m@h", 64)
+            else: say(last, "ekko")
+        elif kind == 1 and b"requestRemoveBuffer" in f:
+            print("removed", struct.unpack(">I", f[-4:])[0], flush=True)
+            packed(1, B("BufferSyncer"), B(""), B("removeBuffer"), user("BufferId", f[-4:]))
         elif kind == 5:
             packed(6, f[11:])
 

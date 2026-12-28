@@ -8,6 +8,8 @@ pub const FORGET: u32 = 3
 pub extern service Desk {
     /// 1 when the browser was asked to open `url`.
     fn browse(url: [u8]) -> u32 = "qg_desk_browse";
+    /// Shows a desktop notification in place of the last one. Returns at once.
+    fn notify(title: [u8], body: [u8]) = "qg_desk_notify";
     /// Starts one keyring job. 0 when it cannot.
     fn start(op: u32, account: [u8], secret: [u8]) -> u64 = "qg_desk_start";
     /// 0 while it runs, 1 done, 2 failed.
