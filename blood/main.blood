@@ -69,6 +69,11 @@ pub enum Msg {
     DropWheel(f32)
     DropPick(u64)
     DropEnter
+    /// Opens the emoji picker, shows one of its groups, scrolls it, or puts an emoji in the message.
+    Faces
+    FaceGroup(u64)
+    FaceWheel(f32)
+    Face(u64)
     Notify
     BufferMenu(i64, f32, f32)
     UserMenu(str, f32, f32)
@@ -156,6 +161,13 @@ pub struct App {
     pub drop: Option<quasselglow.Pick> = .None
     pub drop_at: u64 = 0
     pub drop_list: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 64.0)
+    pub emoji: quasselglow.Emoji = quasselglow.Emoji {}
+    /// Whether the cursor is in the message field.
+    pub typing: bool = false
+    /// The emoji picker, its group, and its rows.
+    pub picking: bool = false
+    pub group: u64 = 0
+    pub faces: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 64.0)
     pub edit_open: bool = false
     pub zone: i64 = 0
 }
@@ -226,6 +238,34 @@ pub fn App.choose(mut a: quasselglow.App, i: u64) {
         .Language => { a.taste.language = quasselglow.language_code(i); a.set_language(i) }
     }
     a.taste_rev += 1
+}
+
+pub fn App.show_group(mut a: quasselglow.App, i: u64) {
+    a.group = i
+    let n = (FACE_STARTS[i + 1] - FACE_STARTS[i] + FACE_COLUMNS - 1) / FACE_COLUMNS
+    a.faces = ui.VList.from(n, 0, Vec.filled<i64>(n, ui.engine.units(FACE_CELL)), Vec.filled<bool>(n, false), FACES_H, 80.0)
+}
+
+/// The message field's place in the window, for the cursor.
+pub fn draft_id() -> ui.Id { ui.Id.root().child("root").child("window").child("composer").child("field").child("draft") }
+
+/// Every emoji the main window is about to show.
+pub fn App.wanted(a: quasselglow.App) -> Vec<str> {
+    let out: Vec<str> = []
+    let shown = a.log.list.shown()
+    for i in shown.first..std.num.min(shown.end, a.log.rows.len()) { for l in a.log.rows[i].lines { quasselglow.want(mut out, l.text, l.emoji) } }
+    quasselglow.want(mut out, a.draft.value, quasselglow.find_emoji(a.draft.value))
+    for b in a.session.buffers {
+        let topic = quasselglow.plain(b.topic)
+        quasselglow.want(mut out, topic, quasselglow.find_emoji(topic))
+    }
+    if a.picking {
+        for i in 0..FACE_GROUPS { let f = FACES[FACE_STARTS[i]]; if !out.contains(f) { out.push(f.clone()) } }
+        let rows = a.faces.shown()
+        let first = FACE_STARTS[a.group]
+        for i in first + rows.first * FACE_COLUMNS..std.num.min(first + rows.end * FACE_COLUMNS, FACE_STARTS[a.group + 1]) { if !out.contains(FACES[i]) { out.push(FACES[i].clone()) } }
+    }
+    out
 }
 
 /// Lays the current buffer out from scratch: after switching, resizing, or a backlog.
@@ -653,12 +693,16 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .Users => { a.show_users = !a.show_users; a.relayout() }
         .Settings => { a.settings_open = !a.settings_open; a.edit_open = false; a.drop = .None }
         .Edit => { a.edit_open = !a.edit_open; a.settings_open = false }
-        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else if a.drop is .Some(_) { a.drop = .None } else { a.settings_open = false; a.edit_open = false } }
+        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else if a.picking { a.picking = false; cmds.focus(draft_id()) } else if a.drop is .Some(_) { a.drop = .None } else { a.settings_open = false; a.edit_open = false } }
         .Drop(pick) => a.open_drop(pick)
         .DropMove(by) => a.move_drop(by)
         .DropWheel(dy) => { let _ = a.drop_list.scroll_by(dy) }
         .DropPick(i) => a.choose(i)
         .DropEnter => a.choose(a.drop_at)
+        .Faces => { a.picking = !a.picking; a.show_group(a.group) }
+        .FaceGroup(i) => a.show_group(i)
+        .FaceWheel(dy) => { let _ = a.faces.scroll_by(dy) }
+        .Face(i) => { a.picking = false; let _ = a.draft.paste(FACES[i]); cmds.focus(draft_id()) }
         .Notify => { a.taste.notify = !a.taste.notify; a.taste_rev += 1 }
         .BufferMenu(id, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: id })
         .UserMenu(nick, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: a.current, nick: move nick })
@@ -787,8 +831,24 @@ priv fn load_prefs() -> quasselglow.Prefs needs { std.sys.Env, std.sys.Fs } {
     quasselglow.prefs_of(std.sys.Fs.read_text("${dir}/blood-connection") ?? "")
 }
 
+/// What has the keyboard in window `id`.
+priv fn focus_in(mut r: ui.app.Runner<quasselglow.Win, quasselglow.Msg>, id: quasselglow.Win) -> ui.Id {
+    let ix = match r.find_slot(id) { .Some(i) => i, .None => return ui.Id.none() }
+    let at = ui.Id.none()
+    if r.take_slot(ix) is .Some(slot) { at = slot.session.scene.focused(); r.restore_slot(ix, move slot) }
+    at
+}
+
+/// Measures a field's text after a change, so its emoji and cursor are placed right. True when it did.
+priv fn lay_field(mut f: ui.TextField, host: u64, face: u8) -> bool needs { ui.WindowHost } {
+    if f.byte_x(0) is .Some(_) { return false }
+    // Never scrolled here: the window does that itself.
+    f.layout(host, ui.FieldFont { size: FONT_PT, face }, 1000000.0)
+    f.byte_x(0) is .Some(_)
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, quasselglow.Link, quasselglow.Desk } {
+    provide { std.sys.Host, ui.WindowHost, quasselglow.Link, quasselglow.Desk, quasselglow.EmojiFont } {
         let args = std.os.args()
         let zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
         let a = quasselglow.App.new("", "4242", "", zone)
@@ -868,6 +928,21 @@ pub fn main() -> u8 {
                 a.relayout()
                 r.invalidate(.Main)
                 r.wake_now()
+            }
+            let host = r.window_handle(.Main)
+            if host != 0 {
+                let typing = focus_in(mut r, .Main) == draft_id()
+                let laid = lay_field(mut a.draft, host, FACE_TEXT)
+                if a.emoji.load(host, a.wanted()) || laid || typing != a.typing { a.typing = typing; r.invalidate(.Main); r.wake_now() }
+            }
+            for i in 0..a.talks.len() {
+                let id = a.talks[i].id
+                let window = r.window_handle(.Talk(id))
+                if window == 0 { continue }
+                let typing = focus_in(mut r, .Talk(id)) == talk_draft_id()
+                let laid = lay_field(mut a.talks[i].draft, window, FACE_MONO)
+                let wanted = a.talks[i].wanted()
+                if a.talks[i].emoji.load(window, wanted) || laid || typing != a.talks[i].typing { a.talks[i].typing = typing; r.invalidate(.Talk(id)); r.wake_now() }
             }
             if a.prefs_rev != saved_rev {
                 saved_rev = a.prefs_rev

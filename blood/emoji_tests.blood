@@ -1,0 +1,61 @@
+/// Tests for finding emoji and laying them out.
+namespace quasselglow
+
+priv fn parts(s: str) -> Vec<str> { [s[c.from..c.to].clone() for c in quasselglow.find_emoji(s)] }
+
+test "whole emoji are found, with tones, flags, keycaps and families" {
+    assert parts("hei 😀 der👍🏽! 👨‍👩‍👧🇳🇴🇸🇪 1️⃣ ❤️❤ 🏴󠁧󠁢󠁳󠁣󠁴󠁿") == ["😀", "👍🏽", "👨‍👩‍👧", "🇳🇴", "🇸🇪", "1️⃣", "❤️", "❤", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"]
+}
+
+test "ordinary text is left alone" {
+    assert parts("blåbær #1 * 42 – «sitat» … 日本語 © ™ ✓ → 🇳 ❤︎").is_empty()
+}
+
+test "every emoji in the picker is one emoji" {
+    assert FACES.len() == FACE_STARTS[FACE_GROUPS]
+    for f in FACES {
+        let c = quasselglow.find_emoji(f)
+        assert c.len() == 1 && c[0].from == 0 && c[0].to == f.len()
+    }
+}
+
+test "a line breaks around an emoji, never inside it" {
+    let w = quasselglow.Widths.guess()
+    let s = "👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧"
+    let emoji = quasselglow.find_emoji(s)
+    let cuts = w.wrap(s, EMOJI_W * 2.5, [], emoji)
+    assert [c.to - c.from for c in cuts] == [36u64, 36u64, 18u64]
+    assert w.text("a😀b", false) == w.text("ab", false) + EMOJI_W
+}
+
+test "emoji keep their place in a formatted message" {
+    let b = quasselglow.qt.BufferInfo { id: 1, network: 1, kind: 2, group: 0, name: "#a" }
+    let m = quasselglow.qt.Message { id: 1, time: 0, kind: 1, flags: 0, buffer: b, sender: "ola!o@x", text: "\u{2}fet 😀\u{2} og https://example.org/😀 så litt til 👍🏽 på slutten av linjen 🇳🇴" }
+    let r = quasselglow.row_of(m, quasselglow.Widths.guess(), 330.0, 0)
+    let got: Vec<str> = []
+    for l in r.lines { for c in l.emoji { got.push(l.text[c.from..c.to].clone()) } }
+    assert r.lines.len() > 1 && got == ["😀", "😀", "👍🏽", "🇳🇴"]
+}
+
+test "a DCC row counts an emoji as two characters" {
+    let line = quasselglow.Strip { spans: [quasselglow.Span { text: "abcd😀👍🏽xy", paint: quasselglow.Paint {} }] }
+    let rows = line.rows(7)
+    assert rows.len() == 2 && rows[0].spans[0].text == "abcd😀" && rows[1].spans[0].text == "👍🏽xy"
+}
+
+test "the picker puts an emoji at the cursor" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(5)
+    a.picking = true
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    for i in 0..FACE_GROUPS {
+        a.show_group(i)
+        assert a.wanted().contains(FACES[FACE_STARTS[i]]) && a.wanted().len() < EMOJI_MOST
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    }
+    a.draft.set("ab")
+    a.draft.select(1, 1)
+    let _ = a.draft.paste("😀")
+    assert a.draft.value == "a😀b" && a.wanted().contains("😀")
+}

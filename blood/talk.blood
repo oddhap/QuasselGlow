@@ -229,7 +229,8 @@ pub fn clip_runs(runs: Vec<quasselglow.Run>, from: u64, to: u64) -> Vec<quasselg
 
 priv fn char_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
 
-/// `line` in rows of at most `columns` characters, broken after a space where there is one.
+/// `line` in rows of at most `columns` characters, broken after a space where there is one. An
+/// emoji is two characters wide, as in a terminal.
 pub fn Strip.rows(line: quasselglow.Strip, columns: u64) -> Vec<quasselglow.Strip> {
     let all = ""
     for s in line.spans { all.push(s.text) }
@@ -239,13 +240,17 @@ pub fn Strip.rows(line: quasselglow.Strip, columns: u64) -> Vec<quasselglow.Stri
     let used: u64 = 0
     let space: u64 = 0
     let since: u64 = 0
+    let emoji = quasselglow.find_emoji(all)
+    let face: u64 = 0
     for c in all.chars() {
-        if used == columns {
+        while face < emoji.len() && emoji[face].to <= at { face += 1 }
+        let wide: u64 = if face < emoji.len() && emoji[face].from <= at { if emoji[face].from == at { 2 } else { 0 } } else { 1 }
+        if used + wide > columns {
             if space > cuts[cuts.len() - 1] { cuts.push(space); used = since } else { cuts.push(at); used = 0; since = 0 }
         }
         at += char_len(c)
-        used += 1
-        since += 1
+        used += wide
+        since += wide
         if c == ' ' { space = at; since = 0 }
     }
     cuts.push(at)
@@ -282,6 +287,9 @@ pub struct Talk {
     pub out: std.bytes.Bytes
     pub list: ui.VList
     pub rows: Vec<quasselglow.Strip> = []
+    pub emoji: quasselglow.Emoji = quasselglow.Emoji {}
+    /// Whether the cursor is in the field.
+    pub typing: bool = false
     pub w: f32 = 860.0
     pub h: f32 = 620.0
     priv painter: quasselglow.Painter
@@ -297,6 +305,18 @@ pub struct Talk {
 pub fn Talk.new(id: u64, move offer: quasselglow.Offer) -> quasselglow.Talk {
     quasselglow.Talk { id, offer: move offer, draft: ui.TextField {}, out: std.bytes.Bytes.new(), painter: quasselglow.Painter.new(), list: ui.VList.from(16, 0, [], [], 100.0, 100.0) }
 }
+
+/// Every emoji the window is about to show.
+pub fn Talk.wanted(t: quasselglow.Talk) -> Vec<str> {
+    let out: Vec<str> = []
+    let shown = t.list.shown()
+    for i in shown.first..std.num.min(shown.end, t.rows.len()) { for s in t.rows[i].spans { quasselglow.want(mut out, s.text, quasselglow.find_emoji(s.text)) } }
+    quasselglow.want(mut out, t.draft.value, quasselglow.find_emoji(t.draft.value))
+    out
+}
+
+/// The field's place in the window, for the cursor.
+pub fn talk_draft_id() -> ui.Id { ui.Id.root().child("root").child("composer").child("field").child("draft") }
 
 pub fn Talk.view_h(t: quasselglow.Talk) -> f32 { std.num.max(t.h - 32.0 - 74.0 - 40.0 - 24.0 - 24.0, 40.0) }
 

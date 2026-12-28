@@ -18,7 +18,7 @@ pub const ANSWER_H: f32 = 44.0
 pub enum Tone { Plain, Mine, Hot, Status }
 
 /// One line of a message, with its share of the message's addresses and formatting.
-pub struct Line { pub text: str, pub marks: Vec<quasselglow.Mark>, pub runs: Vec<quasselglow.Run> }
+pub struct Line { pub text: str, pub marks: Vec<quasselglow.Mark>, pub runs: Vec<quasselglow.Run>, pub emoji: Vec<quasselglow.Cut> }
 
 pub struct Row { pub time: str, pub nick: str, pub nick_w: f32, pub key: u32, pub tone: quasselglow.Tone, pub lines: Vec<quasselglow.Line>, pub links: Vec<str>
     /// The message, and for a DCC CHAT offer what accepting means and whether it can still be answered.
@@ -138,10 +138,11 @@ pub fn row_of(m: quasselglow.qt.Message, w: quasselglow.Widths, room: f32, zone:
     let taken = CARD_SIDES + TIME_W + COL_GAP + (if shown.is_empty() { 0.0 } else { nick_w + COL_GAP })
     let tone: quasselglow.Tone = if m.flags & 2 != 0 { .Hot } else if mine { .Mine } else if status { .Status } else { .Plain }
     let found = quasselglow.find_links(body)
+    let emoji = quasselglow.find_emoji(body)
     let lines: Vec<quasselglow.Line> = []
     let width = std.num.max(room - taken - 4.0, 60.0)
-    for c in w.wrap(body, width, runs) {
-        lines.push(quasselglow.Line { text: body[c.from..c.to].clone(), marks: quasselglow.clip_marks(found.marks, c.from, c.to), runs: quasselglow.clip_runs(runs, c.from, c.to) })
+    for c in w.wrap(body, width, runs, emoji) {
+        lines.push(quasselglow.Line { text: body[c.from..c.to].clone(), marks: quasselglow.clip_marks(found.marks, c.from, c.to), runs: quasselglow.clip_runs(runs, c.from, c.to), emoji: quasselglow.clip_cuts(emoji, c.from, c.to) })
     }
     let below: Vec<str> = []
     if offer is .Some(_) && !hint.is_empty() { for c in w.wrap(hint, width) { below.push(hint[c.from..c.to].clone()) } }

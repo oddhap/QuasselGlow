@@ -193,7 +193,7 @@ priv fn draw_networks(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
                                 v.col("words", ui.Box { gap: 1.0 }) { mut v =>
                                     v.text("name", fit(a, b.info.name, room), name)
                                     let topic = quasselglow.plain(b.topic)
-                                    if !query && !topic.is_empty() { v.text("topic", fit(a, topic, room * 1.16), soft) }
+                                    if !query && !topic.is_empty() { mixed(a, mut v, "topic", fit(a, topic, room * 1.16), soft, 12.0 / FONT_PT, 16.0) }
                                 }
                                 if query && b.unread > 0 { badge(mut v, "pm", "PM", k.rust, 0xFFFFFF, k.rust) }
                                 if b.mention { badge(mut v, "at", "@", k.sky, k.accent, k.accent) }
@@ -243,7 +243,7 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
                         v.text_box("n", row.nick, .Fixed(row.nick_w), .Fixed(LINE_PT), who)
                     }
                     v.col("m", ui.Box {}) { mut v =>
-                        for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, k, mut v, "l", row.lines[i].text, row.lines[i].marks, row.lines[i].runs, row.links, words, link, pen, strength) } }
+                        for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, k, mut v, "l", row.lines[i].text, row.lines[i].marks, row.lines[i].runs, row.lines[i].emoji, row.links, words, link, pen, strength) } }
                         for i in 0..row.hint.len() { v.col_ix(1000 + i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => v.text_box("h", row.hint[i], .Fill, .Fixed(LINE_PT), soft) } }
                         if row.open {
                             v.row("answer", ui.Box { h: .Fixed(ANSWER_H), align: .End, gap: 8.0 }) { mut v =>
@@ -266,28 +266,142 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
 
 /// One line of text whose marked parts open an address, and whose runs have a look of their own.
 /// `pen` is the colour of what no run colours, and `opacity` how strong a run's text is.
-priv fn linked(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, text: str, marks: Vec<quasselglow.Mark>, runs: Vec<quasselglow.Run>, urls: Vec<str>, plain: ui.StyleId, link: ui.StyleId, pen: u32, opacity: f32) {
-    if marks.is_empty() && runs.is_empty() { v.text_box(key, text, .Fill, .Fixed(LINE_PT), plain); return }
+priv fn linked(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, text: str, marks: Vec<quasselglow.Mark>, runs: Vec<quasselglow.Run>, emoji: Vec<quasselglow.Cut>, urls: Vec<str>, plain: ui.StyleId, link: ui.StyleId, pen: u32, opacity: f32) {
+    if marks.is_empty() && runs.is_empty() && emoji.is_empty() { v.text_box(key, text, .Fill, .Fixed(LINE_PT), plain); return }
     v.row(key, ui.Box { h: .Fixed(LINE_PT) }) { mut v =>
         let at: u64 = 0
         let m: u64 = 0
         let r: u64 = 0
+        let e: u64 = 0
         while at < text.len() {
             while m < marks.len() && marks[m].to <= at { m += 1 }
             while r < runs.len() && runs[r].to <= at { r += 1 }
-            // One piece ends wherever a link or a run begins or ends.
+            while e < emoji.len() && emoji[e].to <= at { e += 1 }
+            // One piece ends wherever a link, a run or an emoji begins or ends.
             let end = text.len()
             let on = m < marks.len() && marks[m].from <= at
             if m < marks.len() { end = std.num.min(end, if on { marks[m].to } else { marks[m].from }) }
             let painted = r < runs.len() && runs[r].from <= at
             if r < runs.len() { end = std.num.min(end, if painted { runs[r].to } else { runs[r].from }) }
+            let face = e < emoji.len() && emoji[e].from <= at
+            if e < emoji.len() { end = if face { emoji[e].to } else { std.num.min(end, emoji[e].from) } }
             let part = text[at..end]
-            if painted {
+            if face {
+                let behind = if painted { back_of(k, runs[r].paint, pen) } else { NONE }
+                draw_emoji(a.emoji, mut v, at, part, EMOJI_W, LINE_PT, EMOJI_PT, plain, behind)
+            } else if painted {
                 let p = runs[r].paint
                 draw_painted(k, mut v, at, part, p, a.widths.painted_text(part, p), LINE_PT, if on { k.accent } else { pen }, opacity)
             } else { v.row_ix(at, ui.Box { w: .Fixed(a.widths.text(part, false)), h: .Fixed(LINE_PT) }) { mut v => v.text_box("t", part, .Fill, .Fixed(LINE_PT), if on { link } else { plain }) } }
             if on { v.on_click(.Follow(urls[marks[m].link].clone())) }
             at = end
+        }
+    }
+}
+
+/// The background `p` asks for, `NONE` for none.
+priv fn back_of(k: quasselglow.Look, p: quasselglow.Paint, pen: u32) -> u32 { if !p.reverse { p.bg } else if p.fg == NONE { pen } else { p.fg } }
+
+/// One emoji `pt` large in the middle of a box, or its text where the font has no picture.
+priv fn draw_emoji(e: quasselglow.Emoji, mut v: ui.View<quasselglow.Msg>, i: u64, text: str, w: f32, h: f32, pt: f32, plain: ui.StyleId, behind: u32) {
+    let id = e.of(text)
+    let back = v.style(ui.Style { bg: .Some(if behind == NONE { ui.Color.clear() } else { rgb(behind) }) })
+    v.row_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: back }) { mut v =>
+        if !id.is_none() { v.image("i", ui.Size { w: pt, h: pt }, id); v.describe_image(text) } else if e.has(text) { v.text_box("t", text, .Fill, .Fixed(h), plain) }
+    }
+}
+
+/// A line of small text with its emoji; `scale` is its size against the chat's.
+priv fn mixed(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>, key: str, text: str, plain: ui.StyleId, scale: f32, h: f32) {
+    let emoji = quasselglow.find_emoji(text)
+    if emoji.is_empty() { v.text(key, text, plain); return }
+    v.row(key, ui.Box { h: .Fixed(h), align: .Center }) { mut v =>
+        let at: u64 = 0
+        for e in emoji {
+            if e.from > at { v.row_ix(at, ui.Box { w: .Fixed(a.widths.text(text[at..e.from], false) * scale), h: .Hug }) { mut v => v.text("t", text[at..e.from], plain) } }
+            draw_emoji(a.emoji, mut v, e.from, text[e.from..e.to], EMOJI_W * scale, h, EMOJI_PT * scale, plain, NONE)
+            at = e.to
+        }
+        if at < text.len() { v.row_ix(at, ui.Box { h: .Hug }) { mut v => v.text("t", text[at..text.len()], plain) } }
+    }
+}
+
+/// The emoji of a text field, laid over the marks its own text engine leaves for them. `w` is the
+/// width of the field and `on` whether the cursor is in it, as it then follows the cursor.
+priv fn over_field(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, e: quasselglow.Emoji, f: ui.TextField, w: f32, h: f32, on: bool) {
+    let emoji = quasselglow.find_emoji(f.value)
+    if emoji.is_empty() { return }
+    let room = w - 24.0 - 1.5
+    let line = f.byte_x(f.value.len()) ?? return
+    let caret = f.byte_x(f.selection.caret) ?? return
+    let scroll = if on && line > room { std.num.max(std.num.min(caret - room + 14.0, line - room), 0.0) } else { 0.0 }
+    let plain = v.style(ink(k.ink, FONT_PT, FACE_TEXT))
+    let back = v.style(ui.Style { bg: .Some(rgb(k.panel)) })
+    for c in emoji {
+        if e.of(f.value[c.from..c.to]).is_none() { continue }
+        let x = (f.byte_x(c.from) ?? 0.0) - scroll
+        let wide = (f.byte_x(c.to) ?? 0.0) - scroll - x
+        if x < 0.0 || x + wide > room + 1.5 { continue }
+        v.row_ix(c.from, ui.Box { w: .Fixed(12.0 + x + wide), h: .Fixed(h), align: .Center, pad: ui.Insets { left: 12.0 + x, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.row("cover", ui.Box { w: .Fixed(wide), h: .Fixed(24.0), style: back }) { mut v =>
+                draw_emoji(e, mut v, 0, f.value[c.from..c.to], wide, 24.0, std.num.min(EMOJI_PT, std.num.max(wide, 8.0)), plain, NONE)
+            }
+        }
+        v.decorative()
+    }
+}
+
+const FACE_COLUMNS: u64 = 9
+const FACE_CELL: f32 = 38.0
+const FACES_H: f32 = 285.0
+
+/// The emoji picker, over the message field.
+priv fn draw_faces(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let w = FACE_COLUMNS.to_f32() * FACE_CELL + 22.0
+    let h = FACES_H + FACE_CELL + 9.0 + 22.0
+    let plain = v.style(ink(k.ink, 20.0, FACE_TEXT))
+    v.stack("faces", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input { move e => match e.kind { .Down { .. } => .Send(.Dismiss), _ => .Pass } }
+        v.decorative()
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left: a.w - EDGE - w, top: a.h - EDGE - COMPOSER_H - 6.0 - h, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("box", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 4.0, style: v.style(ui.Style { overlay: true, radius: 14.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, ..card(k, 11.0, 11.0) }) }) { mut v =>
+                let idle = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(k.prefix)) })
+                let here = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(k.sky)) })
+                v.row("groups", ui.Box { h: .Fixed(FACE_CELL) }) { mut v =>
+                    for i in 0..FACE_GROUPS {
+                        v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: if i == a.group { here } else { idle } }) { mut v =>
+                            draw_emoji(a.emoji, mut v, 0, FACES[FACE_STARTS[i]], FACE_CELL, FACE_CELL, 18.0, plain, NONE)
+                        }
+                        v.on_click(.FaceGroup(i))
+                        v.describe_radio(i == a.group)
+                    }
+                }
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(k.edge)) }) })
+                let shown = a.faces.shown()
+                let first = FACE_STARTS[a.group]
+                let last = FACE_STARTS[a.group + 1]
+                v.list("rows", ui.Box { h: .Fixed(FACES_H) }, shown) { mut v =>
+                    for r in shown.first..shown.end {
+                        v.row_ix(r, ui.Box { h: .Fixed(FACE_CELL) }) { mut v =>
+                            for i in first + r * FACE_COLUMNS..std.num.min(first + (r + 1) * FACE_COLUMNS, last) {
+                                v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: idle }) { mut v =>
+                                    draw_emoji(a.emoji, mut v, 0, FACES[i], FACE_CELL, FACE_CELL, 24.0, plain, NONE)
+                                }
+                                v.on_click(.Face(i))
+                                v.describe_click_label(FACES[i])
+                            }
+                        }
+                    }
+                }
+                v.on_input { move e =>
+                    match e.kind {
+                        .Wheel { dy, precise, .. } => .Send(.FaceWheel(if precise { dy } else { dy * 2.5 }))
+                        _ => .Pass
+                    }
+                }
+            }
         }
     }
 }
@@ -318,7 +432,7 @@ priv fn head(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow
             v.text("title", title, v.style(ink(k.ink, pt, FACE_BOLD)))
             let soft = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), hover_color: .None, ..link_style(k) })
             let link = v.style(link_style(k))
-            linked(a, k, mut v, "below", below, found.marks, runs, found.urls, soft, link, k.ink_soft, 1.0)
+            linked(a, k, mut v, "below", below, found.marks, runs, quasselglow.find_emoji(below), found.urls, soft, link, k.ink_soft, 1.0)
         }
         if !button.is_empty() { v.button_styled("users", button, v.style(pill(k)), .Users) }
     }
@@ -388,8 +502,17 @@ priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
         v.row("place", ui.Box { w: .Fixed(180.0), h: .Fixed(44.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), radius: 14.0, ..card(k, 12.0, 0.0) }) }) { mut v =>
             v.text("name", fit(a, place, 150.0), v.style(ink(k.ink_soft, 14.0, FACE_SEMI)))
         }
-        v.text_field("draft", a.t(W_JOIN_OR_TYPE), a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
-        v.on_key(.Enter, ui.Mods {}, .Submit)
+        let w = a.w - 2.0 * EDGE - 32.0 - 180.0 - 38.0 - 112.0 - 3.0 * GAP
+        v.stack("field", ui.Box { w: .Fixed(w), h: .Fixed(44.0) }) { mut v =>
+            v.text_field("draft", a.t(W_JOIN_OR_TYPE), a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Submit)
+            over_field(k, mut v, a.emoji, a.draft, w, 44.0, a.typing)
+        }
+        v.row("faces", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.zero(), ..pill(k) }) }) { mut v =>
+            v.text("face", "☺", v.style(ink(k.accent, 19.0, FACE_TEXT)))
+        }
+        v.on_click(.Faces)
+        v.describe_click_label("Emoji")
         let send = if ready { ui.Style { text_align: .Some(.Center), ..solid(k.rust) } } else { ui.Style { text_align: .Some(.Center), color: .Some(rgb(k.ink_soft)), hover_bg: .Some(rgb(k.edge)), ..solid(k.edge) } }
         v.button_box("send", a.t(W_SEND), .Fixed(112.0), .Fixed(38.0), v.style(send), .Submit)
     }
@@ -632,6 +755,7 @@ pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
             if a.drop is .Some(pick) { draw_drop_list(a, k, mut v, pick) }
         }
         if a.edit_open { draw_editor(a, k, mut v) }
+        if a.picking { draw_faces(a, k, mut v) }
         if a.menu is .Some(m) { draw_menu(a, k, mut v, m) }
     }
     v.key(.PageUp, ui.Mods {}, .Page(-1.0))
@@ -722,9 +846,7 @@ pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg
                     let row = t.rows.get_view(r) ?? return
                     v.row_ix(r, ui.Box { h: .Fixed(TALK_LINE) }) { mut v =>
                         for i in 0..row.spans.len() {
-                            let n: f32 = 0.0
-                            for _c in row.spans[i].text.chars() { n += 1.0 }
-                            draw_painted(k, mut v, i, row.spans[i].text, quasselglow.Paint { mono: true, ..row.spans[i].paint }, n * a.cell, TALK_LINE, k.ink, 1.0)
+                            draw_span(a, k, mut v, i, t.emoji, row.spans[i])
                         }
                     }
                 }
@@ -737,11 +859,38 @@ pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg
             }
         }
         v.row("composer", ui.Box { h: .Fixed(40.0), gap: 8.0 }) { mut v =>
-            v.text_field("draft", a.t(W_DCC_INPUT), t.draft, ui.FieldSpec { h: .Fixed(40.0), style: v.style(ui.Style { font: font(14.0, FACE_MONO), ..input(k, t.draft.value.is_empty()) }) }, { move c => .TalkDraft(id, move c) })
-            v.on_key(.Enter, ui.Mods {}, .TalkSend(id))
-            v.on_key(.Up, ui.Mods {}, .TalkRecall(id, true))
-            v.on_key(.Down, ui.Mods {}, .TalkRecall(id, false))
+            let w = t.w - 32.0 - 8.0 - 112.0
+            v.stack("field", ui.Box { w: .Fixed(w), h: .Fixed(40.0) }) { mut v =>
+                v.text_field("draft", a.t(W_DCC_INPUT), t.draft, ui.FieldSpec { h: .Fixed(40.0), style: v.style(ui.Style { font: font(14.0, FACE_MONO), ..input(k, t.draft.value.is_empty()) }) }, { move c => .TalkDraft(id, move c) })
+                v.on_key(.Enter, ui.Mods {}, .TalkSend(id))
+                v.on_key(.Up, ui.Mods {}, .TalkRecall(id, true))
+                v.on_key(.Down, ui.Mods {}, .TalkRecall(id, false))
+                over_field(k, mut v, t.emoji, t.draft, w, 40.0, t.typing)
+            }
             v.button_box("send", a.t(W_SEND), .Fixed(112.0), .Fixed(40.0), v.style(ui.Style { text_align: .Some(.Center), ..solid(if up { k.accent } else { k.ink_soft }) }), .TalkSend(id))
         }
     }
+}
+
+/// One span of a DCC row, on the grid its characters share.
+priv fn draw_span(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, i: u64, e: quasselglow.Emoji, s: quasselglow.Span) {
+    let paint = quasselglow.Paint { mono: true, ..s.paint }
+    let emoji = quasselglow.find_emoji(s.text)
+    if emoji.is_empty() { draw_cells(a, k, mut v, i, s.text, paint); return }
+    let plain = v.style(ink(k.ink, FONT_PT, FACE_MONO))
+    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(TALK_LINE) }) { mut v =>
+        let at: u64 = 0
+        for c in emoji {
+            if c.from > at { draw_cells(a, k, mut v, at, s.text[at..c.from], paint) }
+            draw_emoji(e, mut v, c.from, s.text[c.from..c.to], 2.0 * a.cell, TALK_LINE, 16.0, plain, back_of(k, paint, k.ink))
+            at = c.to
+        }
+        if at < s.text.len() { draw_cells(a, k, mut v, at, s.text[at..s.text.len()], paint) }
+    }
+}
+
+priv fn draw_cells(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, i: u64, text: str, p: quasselglow.Paint) {
+    let n: f32 = 0.0
+    for _c in text.chars() { n += 1.0 }
+    draw_painted(k, mut v, i, text, p, n * a.cell, TALK_LINE, k.ink, 1.0)
 }

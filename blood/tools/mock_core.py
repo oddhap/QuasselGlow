@@ -24,6 +24,8 @@ def message(i, text, flags=0, place=info_raw, sender="ola!o@h", kind=1):
 
 FORMAT = "--format" in sys.argv
 FORMATTED = [
+    "Hei 😀 bra 👍🏽 familie 👨‍👩‍👧 flagg 🇳🇴🇸🇪 tast 1️⃣ hjerte ❤️ ❤ \2fet 🎉\2 \x0300,04på rød 🔥 her\x03 https://example.org/😀 ok",
+    "🎂" * 40,
     "\2fet\2 \x1dkursiv\x1d \2\x1dbegge\x0f \x1funderstreket\x1f \x1estrøket\x1e \x11fast bredde\x11 \x16omvendt\x16 vanlig",
     " ".join(f"\x03{n:02d}farge{n}\x03" for n in range(16)),
     "\x0300,04hvit på rød\x03 \x0301,08svart på gul\x03 \x04ff8800hex\x04 \x0304rød \2og fet \x1fog understreket\x0f slutt",
@@ -64,12 +66,12 @@ def serve(raw, ctx):
         f = frame()
         kind = struct.unpack(">H", f[9:11])[0]
         if kind == 3 and b"IrcChannel" in f:
-            packed(4, B("IrcChannel"), B("1/#annen" if b"#annen" in f else "1/#test"), B("topic"), S("Regler: \2les\2 \x0304https://example.org/regler\x03 \x1dtakk\x1d" if FORMAT else "Regler: https://example.org/regler"), B("UserModes"), mp({"zoe": S(""), "ola": S("o"), "Kari": S("v")}))
+            packed(4, B("IrcChannel"), B("1/#annen" if b"#annen" in f else "1/#test"), B("topic"), S("Regler 📜: \2les\2 \x0304https://example.org/regler\x03 \x1dtakk\x1d" if FORMAT else "Regler: https://example.org/regler"), B("UserModes"), mp({"zoe": S(""), "ola": S("o"), "Kari": S("v")}))
         elif kind == 3:
             packed(4, B("Network"), B("1"), B("networkName"), S("TestNet"), B("myNick"), S("meg"), B("isConnected"), boolean(1))
         elif kind == 1 and b"requestBacklog" in f:
             i32 = lambda n: v(2, u32(n))
-            packed(1, B("BacklogManager"), B(""), B("receiveBacklog"), user("BufferId", u32(7)), i32(-1), i32(-1), i32(500), i32(0), lst([message(100 + i, x, 0, kind=4 if i == 5 else 1) for i, x in reversed(list(enumerate(FORMATTED))) if FORMAT] + [message(i, f"melding {i} blåbær" + (" se https://example.org/en?a=1&b=2, ok" if i % 10 == 0 else "")) for i in range(40, 0, -1)]))
+            packed(1, B("BacklogManager"), B(""), B("receiveBacklog"), user("BufferId", u32(7)), i32(-1), i32(-1), i32(500), i32(0), lst([message(100 + i, x, 0, kind=4 if i == 7 else 1) for i, x in reversed(list(enumerate(FORMATTED))) if FORMAT] + [message(i, f"melding {i} blåbær" + (" se https://example.org/en?a=1&b=2, ok" if i % 10 == 0 else "")) for i in range(40, 0, -1)]))
         elif kind == 2:
             if "drop".encode("utf-16-be") in f: raise EOFError
             global last

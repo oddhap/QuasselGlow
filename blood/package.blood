@@ -10,11 +10,11 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["qg_link_*", "qg_desk_*"]
+        symbols: ["qg_link_*", "qg_desk_*", "qg_emoji_*"]
         linux: Link {
-            c_sources: ["native/qg_link.c", "native/qg_desk.c"]
-            c_flags: ["-std=c11"]
-            libs: ["ssl", "crypto"]
+            c_sources: ["native/qg_link.c", "native/qg_desk.c", "native/qg_emoji.c"]
+            c_flags: ["-std=c11", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
+            libs: ["ssl", "crypto", "freetype", "harfbuzz", "fontconfig"]
             ld_flags: ["-pthread"]
         }
     } }
