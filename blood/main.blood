@@ -849,7 +849,7 @@ priv fn starting_language(t: quasselglow.Taste) -> u64 needs { std.sys.Env, quas
     if n > 0 { quasselglow.language_of(code.to_str() ?? "") } else { ENGLISH }
 }
 
-priv fn on_mac() -> bool { std.os.target_os() == 1 }
+pub fn on_mac() -> bool { std.os.target_os() == 1 }
 
 /// A font that has the letters of `language`.
 priv fn family(language: u64) -> str {

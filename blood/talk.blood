@@ -318,7 +318,7 @@ pub fn Talk.wanted(t: quasselglow.Talk) -> Vec<str> {
 /// The field's place in the window, for the cursor.
 pub fn talk_draft_id() -> ui.Id { ui.Id.root().child("root").child("composer").child("field").child("draft") }
 
-pub fn Talk.view_h(t: quasselglow.Talk) -> f32 { std.num.max(t.h - 32.0 - 74.0 - 40.0 - 24.0 - 24.0, 40.0) }
+pub fn Talk.view_h(t: quasselglow.Talk) -> f32 { std.num.max(t.h - quasselglow.talk_edge() - 16.0 - 74.0 - 40.0 - 24.0 - 24.0, 40.0) }
 
 /// Characters across, for a face whose characters are all `cell` wide.
 pub fn Talk.columns(t: quasselglow.Talk, cell: f32) -> u64 { std.num.max((t.w - 32.0 - 28.0) / cell, 20.0).to_u64() }

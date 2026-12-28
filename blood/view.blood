@@ -3,6 +3,15 @@
 namespace quasselglow
 
 const EDGE: f32 = 18.0
+/// On macOS the window's buttons lie on top of what we draw, in a title bar we cannot see.
+priv const MAC_BAR: f32 = 36.0
+
+/// The free space above the cards.
+fn top_edge() -> f32 { if quasselglow.on_mac() { MAC_BAR } else { EDGE } }
+
+/// The same in a DCC conversation's window.
+pub fn talk_edge() -> f32 { if quasselglow.on_mac() { MAC_BAR } else { 16.0 } }
+
 const GAP: f32 = 14.0
 const TOP_H: f32 = 124.0
 const HEAD_H: f32 = 76.0
@@ -27,7 +36,7 @@ fn App.connect_w(a: quasselglow.App) -> f32 {
 }
 
 /// Height of the row that holds networks, chat and users.
-fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - EDGE * 2.0 - TOP_H - COMPOSER_H - GAP * 2.0, 120.0) }
+fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - top_edge() - EDGE - TOP_H - COMPOSER_H - GAP * 2.0, 120.0) }
 
 fn App.log_h(a: quasselglow.App) -> f32 { a.body_h() - HEAD_H - 10.0 }
 
@@ -544,7 +553,7 @@ priv fn drawer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselgl
         v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
         v.on_click(.Dismiss)
         v.decorative()
-        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: EDGE + TOP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: top_edge() + TOP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("panel", ui.Box { w: .Fixed(width), gap: 14.0, style: v.style(ui.Style { overlay: true, radius: 22.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, clip_children: false, ..card(k, 18.0, 18.0) }) }) { mut v =>
                 v.row("head", ui.Box { h: .Fixed(DRAWER_HEAD), align: .Center, gap: 10.0 }) { mut v =>
                     v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -579,7 +588,7 @@ priv fn App.drop_place(a: quasselglow.App, pick: quasselglow.Pick) -> (f32, f32,
     let label = std.num.max(a.widths.text(a.words[W_THEME_LABEL], true), a.widths.text(a.words[W_LANGUAGE_LABEL], true)) + 14.0
     let left = EDGE + 19.0 + label
     let room = SETTINGS_W - 38.0 - label
-    let top = EDGE + TOP_H + 4.0 + 19.0 + DRAWER_HEAD + 14.0
+    let top = top_edge() + TOP_H + 4.0 + 19.0 + DRAWER_HEAD + 14.0
     match pick {
         .Theme => (left, top, room - MODE_W - 12.0)
         .Mode => (left + room - MODE_W, top, MODE_W)
@@ -758,7 +767,7 @@ priv fn draw_secret(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quas
 pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
     let k = quasselglow.look(a.taste.theme, a.taste.dark)
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
-        v.col("window", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(EDGE) }) { mut v =>
+        v.col("window", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { left: EDGE, top: top_edge(), right: EDGE, bottom: EDGE } }) { mut v =>
             draw_top(a, k, mut v)
             v.row("body", ui.Box { h: .Fixed(a.body_h()), gap: GAP }) { mut v =>
                 draw_networks(a, k, mut v)
@@ -846,7 +855,7 @@ pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg
         .Closed => a.t(W_DCC_DISCONNECTED)
         .Failed => quasselglow.fill(a.t(W_DCC_FAILED), t.error)
     }
-    v.col("talk", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
+    v.col("talk", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 16.0, top: talk_edge(), right: 16.0, bottom: 16.0 }, style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(74.0), gap: 12.0 }) { mut v =>
             let room = t.w - 80.0 - a.widths.text(a.words[W_DCC_DISCONNECT], true)
             v.col("words", ui.Box { gap: 3.0 }) { mut v =>
