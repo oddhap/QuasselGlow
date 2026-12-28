@@ -47,9 +47,14 @@ jobs:
           packaging/toolchain.sh "$RUNNER_TEMP/tools" > "$RUNNER_TEMP/env"
           cat "$RUNNER_TEMP/env" >> "$GITHUB_ENV"
           sed -n 's/^BLOOD_HOME_DIR=//p' "$RUNNER_TEMP/env" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
       - run: blood check
-      - run: blood test
-      - run: mkdir -p build && blood build quasselglow.main -o build/quasselglow
+      - name: Test and build
+        run: |
+          mkdir -p build
+          blood test & test=$!
+          blood build quasselglow.main -o build/quasselglow
+          wait $test
       - name: Pack
         run: packaging/${{ runner.os == 'Linux' && 'linux' || 'macos' }}.sh pack
       - name: Try the package (Linux)
