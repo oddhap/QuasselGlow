@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Starts the packed app against tools/mock_core.py, checks that it logs in, and saves pictures of
-the window: smoke.py APP FOLDER. On Linux it wants an X display and xdotool; on macOS the password
-goes in the Keychain, as nothing there may type into a window."""
-import os, subprocess as sp, sys, tempfile, threading, time
+the window: smoke.py APP FOLDER. On Linux it wants an X display and xdotool. On macOS nothing may
+type into a window, so the password goes in a keychain made for the test, which is the default one
+while it runs: for build machines, not for a Mac somebody uses."""
+import os, re, subprocess as sp, sys, tempfile, threading, time
 app, out = sys.argv[1], sys.argv[2]
 mac = sys.platform == "darwin"
 os.makedirs(out, exist_ok=True)
@@ -19,7 +20,17 @@ if mac:
     folder = env["XDG_CONFIG_HOME"] + "/quasselglow"
     os.makedirs(folder)
     open(folder + "/blood-connection", "w").write(f"host=127.0.0.1\nport={port}\nuser=test\ntrust=true\nremember=true\non_start=true\nreconnect=true\nkeyring={login}\n")
-    run("security", "add-generic-password", "-s", "QuasselGlow", "-a", login, "-w", "test", "-A")
+    if not env.get("CI"): sys.exit("only for build machines: it changes the default keychain for a while")
+    security = lambda *a: sp.run(["security", *a], check=True, env=env, capture_output=True, text=True).stdout
+    before = security("default-keychain").strip().strip('"')
+    ring = env["XDG_CONFIG_HOME"] + "/smoke.keychain-db"
+    security("create-keychain", "-p", "smoke", ring)
+    security("unlock-keychain", "-p", "smoke", ring)
+    security("list-keychains", "-s", ring, before)
+    security("default-keychain", "-s", ring)
+    security("add-generic-password", "-s", "QuasselGlow", "-a", login, "-w", "test", "-T", app, ring)
+    code = re.search(r"^CDHash=(\w+)", sp.run(["codesign", "-dvvv", app], capture_output=True, text=True).stderr, re.M)[1]
+    security("set-generic-password-partition-list", "-s", "QuasselGlow", "-a", login, "-S", "apple-tool:,apple:,cdhash:" + code, "-k", "smoke", ring)
 def shot(name):
     if mac: run("screencapture", "-x", f"{out}/{name}.png")
     else: run("import", "-window", "root", f"{out}/{name}.png")
@@ -44,5 +55,7 @@ try:
 finally:
     print("the app", "runs" if p.poll() is None else f"ended with {p.returncode}", "| the core heard:", said)
     p.kill(); core.kill()
-    if mac: sp.run(["security", "delete-generic-password", "-s", "QuasselGlow", "-a", login], capture_output=True)
+    if mac:
+        security("default-keychain", "-s", before)
+        security("delete-keychain", ring)
 sys.exit(0 if ok else 1)

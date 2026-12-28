@@ -64,7 +64,14 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x820x24" python3 tools/smoke.py /usr/bin/quasselglow-blood build/shots
       - name: Try the package (macOS)
         if: runner.os == 'macOS'
-        run: python3 tools/smoke.py "$PWD/build/dmg/Quassel Glow.app/Contents/MacOS/quasselglow" build/shots
+        run: |
+          clang -fobjc-arc tools/mac_check.m native/qg_mac.m -framework Foundation -framework Security \
+            -framework CoreText -framework CoreGraphics -framework UserNotifications -o build/mac_check
+          openssl s_client -connect github.com:443 -servername github.com -showcerts </dev/null 2>/dev/null |
+            awk '/BEGIN CERT/{n++} n{print > ("build/chain" n ".pem")} /END CERT/{close("build/chain" n ".pem")}'
+          for f in build/chain*.pem; do openssl x509 -in "$f" -outform der -out "${f%.pem}.der"; done
+          build/mac_check github.com build/chain*.der
+          python3 tools/smoke.py "$PWD/build/dmg/Quassel Glow.app/Contents/MacOS/quasselglow" build/shots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
