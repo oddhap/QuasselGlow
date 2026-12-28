@@ -1,0 +1,554 @@
+/// QuasselGlow: connect form, buffer list, message log, user list and composer.
+namespace quasselglow
+
+/// Inter where it is installed; the system sans otherwise.
+pub const FACE_TEXT: u8 = 16
+pub const FACE_SEMI: u8 = 17
+pub const FACE_BOLD: u8 = 18
+
+pub enum Msg {
+    Host(ui.FieldChange)
+    Port(ui.FieldChange)
+    User(ui.FieldChange)
+    Draft(ui.FieldChange)
+    SecretText(str)
+    SecretErase
+    SecretFocus(bool)
+    Trust
+    Connect
+    Disconnect
+    Submit
+    Open(i64)
+    Wheel(f32)
+    Page(f32)
+    End
+    Net
+    Beat
+    Resized(ui.WindowInfo)
+    People(f32)
+    Users
+    Settings
+    Edit
+    Dismiss
+    Dark(bool)
+    Remember
+    OnStart
+    Again
+    Retry
+    Job
+    Follow(str)
+}
+
+/// One thing to ask of the keyring.
+pub struct Chore { pub op: u32, pub account: str, pub secret: str }
+
+pub struct App {
+    pub host: ui.TextField
+    pub port: ui.TextField
+    pub user: ui.TextField
+    pub secret: str = ""
+    pub secret_focused: bool = false
+    /// The first key replaces a password that is already in use, as its dots cannot be edited.
+    pub secret_whole: bool = false
+    /// Typed since it was last put in the keyring.
+    pub secret_typed: bool = false
+    pub trust: bool = false
+    pub remember: bool = false
+    pub on_start: bool = false
+    pub again: bool = true
+    /// The keyring entry that holds the password, if any.
+    pub kept: str = ""
+    pub chores: Vec<quasselglow.Chore> = []
+    pub job: u64 = 0
+    pub connect_when_found: bool = false
+    /// Goes up when something in `App.prefs` should be written to disk.
+    pub prefs_rev: u64 = 0
+    /// A session has been up since the user last chose to connect.
+    pub was_up: bool = false
+    /// Waiting to try again, or trying.
+    pub retrying: bool = false
+    pub stalls: u64 = 0
+    /// The buffer to come back to after reconnecting.
+    pub wanted: i64 = 0
+    /// Something that went wrong beside the connection.
+    pub warning: str = ""
+    pub draft: ui.TextField
+    pub link: u64 = 0
+    pub linked: bool = false
+    pub notice: str = ""
+    pub session: quasselglow.session.Session
+    pub current: i64 = 0
+    pub shown_rev: u64 = 0
+    pub log: quasselglow.Log
+    pub widths: quasselglow.Widths
+    pub people: ui.VList
+    /// The buffer and user count `people` was made for.
+    pub people_for: (i64, u64)
+    pub w: f32 = 1280.0
+    pub h: f32 = 820.0
+    pub dark: bool = false
+    pub show_users: bool = true
+    pub settings_open: bool = false
+    pub edit_open: bool = false
+    pub zone: i64 = 0
+}
+
+priv fn field(text: str) -> ui.TextField {
+    let f = ui.TextField {}
+    f.set(text)
+    f
+}
+
+pub fn App.new(host: str, port: str, user: str, zone: i64) -> quasselglow.App {
+    quasselglow.App {
+        host: field(host), port: field(port), user: field(user), draft: ui.TextField {}
+        session: quasselglow.session.Session.start("", "", ""), log: quasselglow.Log.empty(600.0, 500.0), zone
+        widths: quasselglow.Widths.guess(), people: ui.VList.from(16, 0, [], [], 500.0, 100.0), people_for: (0, 0)
+    }
+}
+
+pub fn App.current_ix(a: quasselglow.App) -> Option<u64> { a.session.buffer_at(a.current) }
+
+/// Lays the current buffer out from scratch: after switching, resizing, or a backlog.
+fn App.relayout(mut a: quasselglow.App) {
+    let room = a.card_w()
+    let view = a.log_h()
+    a.people_for = (0, 0)
+    a.refresh_people()
+    match a.current_ix() {
+        .Some(ix) => {
+            a.log = quasselglow.Log.build(a.session.buffers[ix].lines, a.widths, room, view, a.zone)
+            a.shown_rev = a.session.buffers[ix].rev
+        }
+        .None => a.log = quasselglow.Log.empty(room, view)
+    }
+}
+
+/// Makes the user list anew when it is for another buffer, or people came or went.
+priv fn App.refresh_people(mut a: quasselglow.App) {
+    let n = if a.current_ix() is .Some(ix) { a.session.buffers[ix].users.len() } else { 0 }
+    if a.people_for == (a.current, n) { return }
+    let at = if a.people_for.0 == a.current { a.people.offset() } else { 0 }
+    a.people = ui.VList.from(n + 16, 0, Vec.filled<i64>(n, ui.engine.units(USER_H)), Vec.filled<bool>(n, false), a.people_h(), 100.0)
+    let _ = a.people.scroll_to(at)
+    a.people_for = (a.current, n)
+}
+
+/// Brings the log up to date with the session, appending when only one message came in.
+priv fn App.refresh(mut a: quasselglow.App) {
+    if a.current == 0 {
+        if a.session.buffer_at(a.wanted) is .Some(_) { a.current = a.wanted }
+        for b in a.session.buffers { if a.current == 0 && b.info.kind == 2 { a.current = b.info.id; break } }
+        if a.current == 0 && a.session.buffers.len() > 0 { a.current = a.session.buffers[0].info.id }
+        if a.current_ix() is .Some(ix) { a.session.open_buffer(ix) }
+        a.relayout()
+        return
+    }
+    let .Some(ix) = a.current_ix() else { return }
+    a.session.buffers[ix].unread = 0
+    a.session.buffers[ix].mention = false
+    a.refresh_people()
+    let rev = a.session.buffers[ix].rev
+    if rev == a.shown_rev { return }
+    let n = a.session.buffers[ix].lines.len()
+    if n == a.log.rows.len() + 1 && rev == a.shown_rev + 1 && n > 1 && a.session.buffers[ix].lines[n - 1].time >= a.session.buffers[ix].lines[n - 2].time {
+        if a.log.push(a.session.buffers[ix].lines[n - 1], a.widths, a.zone) {
+            a.shown_rev = rev
+            return
+        }
+    }
+    a.relayout()
+}
+
+pub fn App.drop_link(mut a: quasselglow.App) needs { quasselglow.Link } {
+    if a.link != 0 { quasselglow.Link.close(a.link) }
+    a.link = 0
+    a.linked = false
+}
+
+pub fn App.account(a: quasselglow.App) -> str { "${a.user.value.trim()}@${a.host.value.trim()}:${a.port.value.trim()}" }
+
+pub fn App.prefs(a: quasselglow.App) -> quasselglow.Prefs {
+    quasselglow.Prefs {
+        host: a.host.value.clone(), port: a.port.value.clone(), user: a.user.value.clone()
+        trust: a.trust, remember: a.remember, on_start: a.on_start, again: a.again, kept: a.kept.clone()
+    }
+}
+
+/// Takes up what was remembered, and asks the keyring for the password.
+pub fn App.recall(mut a: quasselglow.App, p: quasselglow.Prefs) needs { quasselglow.Desk } {
+    a.host.set(p.host)
+    a.port.set(p.port)
+    a.user.set(p.user)
+    a.trust = p.trust
+    a.remember = p.remember
+    a.on_start = p.on_start
+    a.again = p.again
+    a.kept = p.kept.clone()
+    a.edit_open = !p.remember || p.host.is_empty() || p.kept.is_empty()
+    if p.remember && !p.kept.is_empty() {
+        a.connect_when_found = p.on_start
+        a.ask_keyring(FIND, p.kept, "")
+    }
+}
+
+priv fn App.ask_keyring(mut a: quasselglow.App, op: u32, account: str, secret: str) needs { quasselglow.Desk } {
+    a.chores.push(quasselglow.Chore { op, account: account.clone(), secret: secret.clone() })
+    if a.job == 0 { a.start_chore() }
+}
+
+/// Starts the first chore in line; those that cannot start are reported and dropped.
+priv fn App.start_chore(mut a: quasselglow.App) needs { quasselglow.Desk } {
+    while a.job == 0 && a.chores.len() > 0 {
+        a.job = quasselglow.Desk.start(a.chores[0].op, std.bytes.of_str(a.chores[0].account), std.bytes.of_str(a.chores[0].secret))
+        if a.job == 0 {
+            a.warning = "The keyring could not be used"
+            a.next_chore()
+        }
+    }
+}
+
+priv fn App.next_chore(mut a: quasselglow.App) {
+    let rest: Vec<quasselglow.Chore> = []
+    for i in 1..a.chores.len() { rest.push(quasselglow.Chore { op: a.chores[i].op, account: a.chores[i].account.clone(), secret: a.chores[i].secret.clone() }) }
+    a.chores = move rest
+}
+
+priv fn App.chore_done(mut a: quasselglow.App) needs { quasselglow.Desk, quasselglow.Link } {
+    if a.job == 0 { return }
+    let state = quasselglow.Desk.state(a.job)
+    if state == 0 { return }
+    let raw: Vec<u8> = Vec.filled<u8>(1024, 0)
+    let n = quasselglow.Desk.text(a.job, mut raw)
+    let text = quasselglow.qt.text_lossy(raw.view_of()[0..n])
+    quasselglow.Desk.close(a.job)
+    a.job = 0
+    let op = a.chores[0].op
+    let account = a.chores[0].account.clone()
+    a.next_chore()
+    if op == FIND {
+        if state != 1 {
+            a.warning = "No saved password: ${text}"
+            a.edit_open = a.link == 0
+        } else if a.secret.is_empty() {
+            a.secret = move text
+            a.secret_whole = true
+            if a.connect_when_found && a.link == 0 { a.connect() }
+        }
+        a.connect_when_found = false
+    } else if op == KEEP {
+        if state == 1 {
+            // Unticked while the keyring was working: the entry goes again.
+            if a.remember { a.kept = move account; a.prefs_rev += 1 } else { a.ask_keyring(FORGET, account, "") }
+        } else { a.warning = "The password was not saved: ${text}" }
+    } else if state != 1 { a.warning = "The saved password was not removed: ${text}" }
+    a.start_chore()
+}
+
+/// Puts the password of a login that worked in the keyring, unless it is there already.
+priv fn App.keep_login(mut a: quasselglow.App) needs { quasselglow.Desk } {
+    if !a.remember || a.secret.is_empty() { return }
+    let account = a.account()
+    if a.kept == account && !a.secret_typed { return }
+    if !a.kept.is_empty() && a.kept != account { a.ask_keyring(FORGET, a.kept.clone(), "") }
+    a.secret_typed = false
+    a.ask_keyring(KEEP, account, a.secret.clone())
+}
+
+priv fn App.dial(mut a: quasselglow.App) needs { quasselglow.Link } {
+    let port = std.num.parse_u64(a.port.value.trim()) ?? 0
+    a.drop_link()
+    a.stalls = 0
+    a.link = quasselglow.Link.open(std.bytes.of_str(a.host.value.trim()), port.to_u16(), if a.trust { 1 } else { 0 })
+}
+
+/// The user, or the start of the app, asks to connect.
+pub fn App.connect(mut a: quasselglow.App) needs { quasselglow.Link } {
+    a.was_up = false
+    a.retrying = false
+    a.warning = ""
+    let port = std.num.parse_u64(a.port.value.trim()) ?? 0
+    a.edit_open = true
+    if port == 0 || port > 65535 { a.notice = "The port must be between 1 and 65535"; return }
+    if a.user.value.trim().is_empty() || a.secret.is_empty() { a.notice = "Enter your username and password"; return }
+    a.prefs_rev += 1
+    a.dial()
+    a.edit_open = a.link == 0
+    a.notice = if a.link == 0 { "Enter the address of your Quassel core" } else { "Connecting to ${a.host.value.trim()}" }
+}
+
+/// The link is gone. Tries again later if a session had been up, but never after the core has
+/// turned the login down.
+priv fn App.lost(mut a: quasselglow.App, why: str, refused: bool) needs { quasselglow.Link } {
+    a.drop_link()
+    a.session.phase = .Failed
+    a.notice = why.clone()
+    if refused { a.secret = ""; a.secret_whole = false }
+    a.retrying = !refused && a.again && (a.was_up || a.retrying) && !a.secret.is_empty()
+    if refused || (!a.retrying && !a.was_up) { a.edit_open = true }
+}
+
+/// Moves bytes both ways until the socket has nothing more for now.
+pub fn App.pump(mut a: quasselglow.App, date: str) needs { quasselglow.Link, quasselglow.Desk } {
+    if a.link == 0 { return }
+    if !a.linked {
+        let state = quasselglow.Link.state(a.link)
+        if state == 0 { return }
+        if state == 2 {
+            let raw: Vec<u8> = Vec.filled<u8>(256, 0)
+            let n = quasselglow.Link.error(a.link, mut raw)
+            a.lost(quasselglow.qt.text_lossy(raw.view_of()[0..n]), false)
+            return
+        }
+        a.linked = true
+        a.session = quasselglow.session.Session.start(a.user.value, a.secret, date)
+        if a.current != 0 { a.wanted = a.current }
+        a.current = 0
+    }
+    let raw: Vec<u8> = Vec.filled<u8>(65_536, 0)
+    let gone = false
+    loop {
+        let n = quasselglow.Link.read(a.link, mut raw)
+        if n < 0 { gone = true }
+        if n <= 0 { break }
+        a.session.feed(raw.view_of()[0..n.to_u64()])
+        if a.session.phase == .Failed { break }
+    }
+    if a.session.phase == .Ready {
+        a.refresh()
+        if !a.was_up || a.retrying {
+            a.was_up = true
+            a.retrying = false
+            a.secret_whole = true
+            a.keep_login()
+        }
+    }
+    if !gone && !a.flush() { gone = true }
+    a.notice = a.session.status.clone()
+    if a.session.phase == .Failed { a.lost(a.session.status.clone(), a.session.buffers.is_empty()) }
+    else if gone { a.lost("Lost the connection to the core", false) }
+}
+
+/// False once the link is gone.
+pub fn App.flush(mut a: quasselglow.App) -> bool needs { quasselglow.Link } {
+    while a.link != 0 && a.linked && a.session.out.len() > 0 {
+        let n = quasselglow.Link.write(a.link, a.session.out.view_of())
+        if n < 0 { return false }
+        if n == 0 { break }
+        let rest = a.session.out.view_of()[n.to_u64()..a.session.out.len()].to_vec()
+        a.session.out.clear()
+        a.session.out.push_bytes(rest)
+    }
+    true
+}
+
+pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cmds<quasselglow.Msg>, wall_ms: u64, date: str) needs { quasselglow.Link, quasselglow.Desk } {
+    match move msg {
+        .Host(c) => { let _ = a.host.apply_change(c) }
+        .Port(c) => { let _ = a.port.apply_change(c) }
+        .User(c) => { let _ = a.user.apply_change(c) }
+        .Draft(c) => { let _ = a.draft.apply_change(c) }
+        .SecretText(t) => {
+            if a.secret_whole { a.secret = "" }
+            a.secret_whole = false
+            a.secret_typed = true
+            a.secret.push(t)
+        }
+        .SecretErase => {
+            let end = if a.secret_whole || a.secret.is_empty() { 0 } else { a.secret.floor_char_boundary(a.secret.len() - 1) }
+            let left = a.secret[0..end].clone()
+            a.secret = move left
+            a.secret_whole = false
+            a.secret_typed = true
+        }
+        .SecretFocus(on) => a.secret_focused = on
+        .Trust => { a.trust = !a.trust; a.prefs_rev += 1 }
+        .Remember => {
+            a.remember = !a.remember
+            if a.remember {
+                if a.session.phase == .Ready { a.secret_typed = true; a.keep_login() }
+            } else {
+                a.on_start = false
+                if !a.kept.is_empty() { a.ask_keyring(FORGET, a.kept.clone(), "") }
+                a.kept = ""
+            }
+            a.prefs_rev += 1
+        }
+        .OnStart => {
+            a.on_start = !a.on_start
+            if a.on_start && !a.remember {
+                a.remember = true
+                if a.session.phase == .Ready { a.secret_typed = true; a.keep_login() }
+            }
+            a.prefs_rev += 1
+        }
+        .Again => {
+            a.again = !a.again
+            if !a.again && a.link == 0 { a.retrying = false }
+            a.prefs_rev += 1
+        }
+        .Retry => { if a.retrying && a.link == 0 { a.dial(); if a.link == 0 { a.retrying = false } } }
+        .Job => a.chore_done()
+        .Follow(url) => { a.warning = if quasselglow.Desk.browse(std.bytes.of_str(url)) == 1 { "" } else { "The browser could not be opened" } }
+        .Connect => a.connect()
+        .Disconnect => {
+            a.drop_link()
+            a.was_up = false
+            a.retrying = false
+            a.session.phase = .Registering
+            a.notice = "Disconnected"
+        }
+        .Submit => {
+            if a.session.phase == .Ready && a.current_ix() is .Some(ix) {
+                a.session.say(ix, a.draft.value)
+                a.draft = ui.TextField {}
+                a.log.to_end()
+                let _ = a.flush()
+            }
+        }
+        .Open(id) => {
+            a.current = id
+            if a.current_ix() is .Some(ix) { a.session.open_buffer(ix) }
+            a.relayout()
+            let _ = a.flush()
+        }
+        .Wheel(dy) => { let _ = a.log.list.scroll_by(dy) }
+        .Page(n) => { let _ = a.log.list.scroll_by(a.log.view * 0.9 * n) }
+        .End => a.log.to_end()
+        .People(dy) => { let _ = a.people.scroll_by(dy) }
+        .Users => { a.show_users = !a.show_users; a.relayout() }
+        .Settings => { a.settings_open = !a.settings_open; a.edit_open = false }
+        .Edit => { a.edit_open = !a.edit_open; a.settings_open = false }
+        .Dismiss => { a.settings_open = false; a.edit_open = false }
+        .Dark(on) => a.dark = on
+        .Net => a.pump(date)
+        .Beat => {
+            // A core that takes the connection and then says nothing gives up its place too.
+            a.stalls = if a.session.phase == .Ready { 0 } else { a.stalls + 1 }
+            if a.link == 0 { return }
+            if a.stalls < 2 && a.session.heartbeat(wall_ms) { let _ = a.flush() }
+            else { a.lost("The core stopped answering", false) }
+        }
+        .Resized(i) => {
+            // Zero until the window is up.
+            if i.w > 0.0 && i.h > 0.0 && (i.w != a.w || i.h != a.h) {
+                a.w = i.w
+                a.h = i.h
+                a.relayout()
+            }
+        }
+    }
+}
+
+/// `--demo N` fills one channel with N messages and never touches the network.
+pub fn App.demo(mut a: quasselglow.App, count: u64) {
+    let words = ["hei", "noen", "som", "vet", "hvorfor", "kjernen", "mistet", "forbindelsen", "i", "natt", "🦊", "blåbærsyltetøy", "og", "https://example.org/en/lang/adresse", "takk"]
+    let nicks = ["ola", "kari", "Nils_", "botten", "sunniva", "per"]
+    a.session.networks.push(quasselglow.session.Network { id: 1, name: "DemoNet", nick: "meg", connected: true })
+    let info = quasselglow.qt.BufferInfo { id: 1, network: 1, kind: 2, group: 0, name: "#demo" }
+    let b = quasselglow.session.Buffer { info: info.clone(), topic: "Demo med ${count} meldinger", requested: true }
+    let seed: u64 = 42
+    for i in 0..count {
+        let text = ""
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        for w in 0..3 + (seed >> 33) % 28 { if w > 0 { text.push(" ") }; text.push(words[(seed.wrapping_mul(w + 7) >> 40) % words.len()]) }
+        b.lines.push(quasselglow.qt.Message {
+            id: (i + 1).to_i64(), time: 1_760_000_000 + i * 20, kind: if i % 17 == 0 { 32 } else { 1 }, flags: if i % 11 == 3 { 1 } else if i % 23 == 5 { 2 } else { 0 }
+            buffer: info.clone(), sender: "${nicks[(seed >> 50) % nicks.len()]}!u@h", text: move text
+        })
+    }
+    for n in nicks { b.users.push(quasselglow.session.User { nick: n.clone(), modes: if n == "ola" { "o" } else if n == "kari" { "v" } else { "" } }) }
+    let other = quasselglow.qt.BufferInfo { id: 2, network: 1, kind: 2, group: 0, name: "#blood" }
+    let query = quasselglow.qt.BufferInfo { id: 3, network: 1, kind: 4, group: 0, name: "kari" }
+    a.session.buffers.push(move b)
+    a.session.buffers.push(quasselglow.session.Buffer { info: other, topic: "Språket", unread: 7, mention: true, requested: true })
+    a.session.buffers.push(quasselglow.session.Buffer { info: query, unread: 2, requested: true })
+    a.session.phase = .Ready
+    a.current = 1
+    a.relayout()
+}
+
+/// Where the theme choice is kept: `~/.config/quasselglow/blood-theme`.
+priv fn theme_file() -> Option<(str, str)> needs { std.sys.Env } {
+    let dir = match std.sys.Env.var("XDG_CONFIG_HOME") {
+        .Some(d) => d.clone()
+        .None => "${std.sys.Env.var("HOME") ?? return .None}/.config"
+    }
+    .Some(("${dir}/quasselglow", "${dir}/quasselglow/blood-theme"))
+}
+
+priv fn save_theme(dark: bool) needs { std.sys.Env, std.sys.Fs } {
+    let .Some((dir, file)) = theme_file() else { return }
+    // A choice that cannot be saved still holds until the app closes.
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    std.sys.write_text(file, if dark { "dark" } else { "light" }) ?? ()
+}
+
+priv fn load_theme() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some((_dir, file)) = theme_file() else { return false }
+    (std.sys.Fs.read_text(file) ?? "").trim() == "dark"
+}
+
+priv fn save_prefs(p: quasselglow.Prefs) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some((dir, _file)) = theme_file() else { return false }
+    std.sys.Fs.make_dir_all(dir) ?? ()
+    let ok = true
+    std.sys.write_text("${dir}/blood-connection", p.to_text()) ?? { ok = false }
+    ok
+}
+
+priv fn load_prefs() -> quasselglow.Prefs needs { std.sys.Env, std.sys.Fs } {
+    let .Some((dir, _file)) = theme_file() else { return quasselglow.Prefs {} }
+    quasselglow.prefs_of(std.sys.Fs.read_text("${dir}/blood-connection") ?? "")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, quasselglow.Link, quasselglow.Desk } {
+        let args = std.os.args()
+        let zone = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
+        let a = quasselglow.App.new("", "4242", "", zone)
+        a.dark = load_theme()
+        let demo = args.len() == 2 && args[0] == "--demo"
+        if demo { a.demo(std.num.parse_u64(args[1]) ?? 0) } else { a.recall(load_prefs()) }
+        let r = ui.app.Runner.open<ui.app.Main, quasselglow.Msg>()
+        defer r.close()
+        r.font(FACE_TEXT, "Inter", 0)
+        r.font(FACE_SEMI, "Inter", 2)
+        r.font(FACE_BOLD, "Inter", 3)
+        let measured = false
+        let saved = a.dark
+        let saved_rev = a.prefs_rev
+        while r.next(mut a, { s, mut sh =>
+            sh.window_with(ui.app.MAIN, "Quassel Glow", ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.app.Size.new(1280.0, 820.0), min: .Some(ui.app.Size.new(920.0, 620.0)) }
+                theme: if s.dark { .Dark } else { .Light }
+            })
+            sh.on_change { i => .Resized(i) }
+            if s.job != 0 { sh.fd(quasselglow.Desk.fd(s.job), .Job) }
+            if s.retrying && s.link == 0 { sh.every("retry", std.time.seconds(5), .Retry) }
+            if s.link != 0 {
+                sh.fd(quasselglow.Link.fd(s.link), .Net)
+                sh.every("beat", std.time.seconds(30), .Beat)
+                if s.linked && s.session.out.len() > 0 { sh.every("flush", std.time.millis(50), .Net) }
+            }
+        }, { _id, s, mut v => s.draw(mut v) }, { mut s, move msg, mut cmds =>
+            let now = std.sys.Clock.wall()
+            let days = std.time.civil_from_days(now.ns / 86_400_000_000_000)
+            s.on(move msg, mut cmds, (now.ns / 1_000_000).to_u64(), std.time.format_date(days))
+        }) {
+            if !measured && r.window_handle(ui.app.MAIN) != 0 {
+                measured = true
+                a.widths = quasselglow.Widths.read(r.window_handle(ui.app.MAIN))
+                a.relayout()
+                r.invalidate(ui.app.MAIN)
+                r.wake_now()
+            }
+            if a.prefs_rev != saved_rev {
+                saved_rev = a.prefs_rev
+                if !demo && !save_prefs(a.prefs()) { a.warning = "The connection settings could not be saved"; r.invalidate(ui.app.MAIN) }
+            }
+            if a.dark != saved { saved = a.dark; save_theme(saved) }
+        }
+        if r.open_error_count() > 0 { 2 } else { 0 }
+    }
+}

@@ -1,0 +1,18 @@
+namespace quasselglow
+
+test "preferences come back as they were" {
+    let p = quasselglow.Prefs { host: "core.example.org", port: "4243", user: "ola=x", trust: true, remember: true, on_start: true, again: false, kept: "ola=x@core.example.org:4243" }
+    let q = quasselglow.prefs_of(p.to_text())
+    assert q.host == p.host && q.port == p.port && q.user == p.user && q.kept == p.kept
+    assert q.trust && q.remember && q.on_start && !q.again
+}
+
+test "the user is left out unless the login is remembered" {
+    let q = quasselglow.prefs_of(quasselglow.Prefs { host: "h", user: "ola", on_start: true }.to_text())
+    assert q.host == "h" && q.user == "" && !q.on_start
+}
+
+test "a damaged file gives the defaults" {
+    let q = quasselglow.prefs_of("=\nnonsense\nport=\nfuture=1\n")
+    assert q.port == "4242" && q.again && !q.remember
+}

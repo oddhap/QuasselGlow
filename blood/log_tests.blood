@@ -1,0 +1,39 @@
+namespace quasselglow
+
+test "colour codes are dropped, digits that follow them are not" {
+    assert quasselglow.plain("\u{3}04,12hei\u{3} \u{2}du\u{F}") == "hei du"
+    assert quasselglow.plain("\u{3}041234") == "1234"
+}
+
+test "clock text follows the zone" {
+    assert quasselglow.clock_text(0, 3600) == "01:00"
+    assert quasselglow.clock_text(86_399, 0) == "23:59"
+}
+
+priv fn lines_of(s: str, room: f32) -> Vec<str> { [s[c.from..c.to].clone() for c in quasselglow.Widths.guess().wrap(s, room)] }
+
+test "long messages wrap on words, and long words are cut" {
+    let em = FONT_PT * 0.56
+    assert lines_of("en to tre fire", em * 9.5) == ["en to tre", "fire"]
+    assert lines_of("abcdefgh", em * 3.5) == ["abc", "def", "gh"]
+    assert lines_of("", 100.0) == [""]
+}
+
+test "every wrapped line fits" {
+    let w = quasselglow.Widths.guess()
+    for l in lines_of("blåbærsyltetøy og https://example.org/en/lang/adresse takk 🦊 hei", 130.0) { assert w.text(l, false) <= 130.0 }
+}
+
+test "status lines carry no nick column" {
+    let b = quasselglow.qt.BufferInfo { id: 1, network: 1, kind: 2, group: 0, name: "#a" }
+    let m = quasselglow.qt.Message { id: 1, time: 0, kind: 32, flags: 0, buffer: b, sender: "ola!o@x", text: "#a" }
+    let r = quasselglow.row_of(m, quasselglow.Widths.guess(), 900.0, 0)
+    assert r.nick == "" && r.tone == .Status
+    assert r.lines.len() == 1 && r.lines[0].text == "ola (o@x) has joined #a"
+}
+
+test "nick colours ignore case and suit the theme" {
+    let k = quasselglow.nick_key("Ola")
+    assert k == quasselglow.nick_key("ola")
+    assert quasselglow.nick_color(k, true) != quasselglow.nick_color(k, false)
+}

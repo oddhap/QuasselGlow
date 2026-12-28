@@ -1,0 +1,44 @@
+namespace quasselglow.qt
+
+priv fn reread(move w: quasselglow.qt.Writer) -> quasselglow.qt.Reader {
+    quasselglow.qt.Reader.new(std.bytes.Bytes.into_vec(move w.out), w.long_ids)
+}
+
+test "text survives UTF-16 both ways, surrogates included" {
+    let w = quasselglow.qt.Writer.new(false)
+    w.string("blåbær 🦊 日本")
+    let r = reread(move w)
+    assert r.value(0)?.text() == "blåbær 🦊 日本"
+    assert r.remaining() == 0
+}
+
+test "negative and 64-bit ids" {
+    let w = quasselglow.qt.Writer.new(true)
+    w.msg_id(-1)
+    w.msg_id(5_000_000_123)
+    w.int(-42)
+    let r = reread(move w)
+    assert r.value(0)?.int() == -1
+    assert r.value(0)?.int() == 5_000_000_123
+    assert r.value(0)?.int() == -42
+}
+
+test "buffer info round trip" {
+    let b = quasselglow.qt.BufferInfo { id: 7, network: 2, kind: 2, group: 0, name: "#norge" }
+    let w = quasselglow.qt.Writer.new(false)
+    w.buffer_info(b)
+    let r = reread(move w)
+    let v = r.value(0)?
+    assert v is .Buffer(_)
+    if v is .Buffer(got) { assert got == b }
+}
+
+test "a count larger than the frame is refused" {
+    let r = quasselglow.qt.Reader.new([0, 0, 0, 9, 0, 0xFF, 0xFF, 0xFF, 0xF0], false)
+    assert (try r.value(0)) is .Err(_)
+}
+
+test "malformed UTF-8 is replaced, not dropped" {
+    let raw: Vec<u8> = ['a', 0xFF, 'b']
+    assert quasselglow.qt.text_lossy(raw) == "a\u{FFFD}b"
+}

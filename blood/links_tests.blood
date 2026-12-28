@@ -1,0 +1,27 @@
+namespace quasselglow
+
+test "addresses end where the sentence goes on" {
+    let f = quasselglow.find_links("se https://a.no/b?c=1, eller (HTTP://x.org/y). Og www.vg.no!")
+    assert f.urls == ["https://a.no/b?c=1", "HTTP://x.org/y", "https://www.vg.no"]
+    assert f.marks[0].from == 3 && f.marks[0].to == 21
+}
+
+test "brackets that belong to the address stay" {
+    assert quasselglow.find_links("https://no.wikipedia.org/wiki/Blod_(film)").urls == ["https://no.wikipedia.org/wiki/Blod_(film)"]
+}
+
+test "other schemes and bare prefixes are not links" {
+    assert quasselglow.find_links("file:///etc/passwd javascript:x http:// www. 12:30 a.b").urls.is_empty()
+}
+
+test "a link cut over two lines points to the whole address on both" {
+    let b = quasselglow.qt.BufferInfo { id: 1, network: 1, kind: 2, group: 0, name: "#a" }
+    let url = "https://example.org/a/very/long/path/that/cannot/fit/on/one/line/at/all"
+    let m = quasselglow.qt.Message { id: 1, time: 0, kind: 1, flags: 0, buffer: b, sender: "ola!o@x", text: "se blå ${url} nå" }
+    let r = quasselglow.row_of(m, quasselglow.Widths.guess(), 400.0, 0)
+    assert r.links.len() == 1 && r.links[0] == url
+    let joined = ""
+    let lines: u64 = 0
+    for l in r.lines { for k in l.marks { joined.push(l.text[k.from..k.to]); lines += 1 } }
+    assert joined == url && lines > 1
+}

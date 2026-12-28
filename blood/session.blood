@@ -1,0 +1,408 @@
+/// A session with a Quassel core: frames in, state and frames out. No sockets and no clock here.
+namespace quasselglow.session
+
+pub struct User { pub nick: str, pub modes: str }
+
+pub struct Network { pub id: i64, pub name: str, pub nick: str, pub connected: bool }
+
+pub struct Buffer {
+    pub info: quasselglow.qt.BufferInfo
+    pub topic: str = ""
+    pub lines: Vec<quasselglow.qt.Message> = []
+    pub users: Vec<quasselglow.session.User> = []
+    pub unread: u64 = 0
+    /// Someone used your nick since you last looked.
+    pub mention: bool = false
+    pub requested: bool = false
+    /// Goes up whenever `lines` changes.
+    pub rev: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Registering, LoggingIn, WaitingForSession, Ready, Failed }
+
+pub const MAX_FRAME: u64 = 67_108_864
+pub const BACKLOG: i64 = 500
+priv const SYNC: u16 = 1
+priv const RPC: u16 = 2
+priv const INIT: u16 = 3
+priv const HEARTBEAT: u16 = 5
+priv const HEARTBEAT_REPLY: u16 = 6
+
+pub struct Session {
+    pub phase: quasselglow.session.Phase = .Registering
+    pub status: str = ""
+    pub networks: Vec<quasselglow.session.Network> = []
+    pub buffers: Vec<quasselglow.session.Buffer> = []
+    /// Bytes for the core, length prefixes included.
+    pub out: std.bytes.Bytes
+    pub missed_heartbeats: u64 = 0
+    priv inbox: std.bytes.Bytes
+    priv user: str
+    priv password: str
+    priv long_ids: bool = false
+}
+
+pub fn Session.start(user: str, password: str, date: str) -> quasselglow.session.Session {
+    let s = quasselglow.session.Session {
+        out: std.bytes.Bytes.new(), inbox: std.bytes.Bytes.new(), user: user.clone(), password: password.clone()
+    }
+    let w = quasselglow.qt.Writer.new(false)
+    w.count(10)
+    w.bytes("MsgType")
+    w.string("ClientInit")
+    w.bytes("Features")
+    w.uint(0x8000)
+    w.bytes("FeatureList")
+    w.string_list(["ExtendedFeatures", "LongMessageId"])
+    w.bytes("ClientVersion")
+    w.string("Quassel Glow")
+    w.bytes("ClientDate")
+    w.string(date)
+    s.send(move w)
+    s
+}
+
+priv fn Session.send(mut s: quasselglow.session.Session, move w: quasselglow.qt.Writer) {
+    s.out.push_u32_be(w.out.len().to_u32())
+    s.out.push_bytes(w.out.view_of())
+}
+
+priv fn Session.packed(s: quasselglow.session.Session, kind: u16, values: u32) -> quasselglow.qt.Writer {
+    let w = quasselglow.qt.Writer.new(s.long_ids)
+    w.count(values + 1)
+    w.short(kind)
+    w
+}
+
+priv fn Session.fail_with(mut s: quasselglow.session.Session, why: str) {
+    s.phase = .Failed
+    s.status = why.clone()
+}
+
+/// Takes bytes from the core and handles every complete frame.
+pub fn Session.feed(mut s: quasselglow.session.Session, data: [u8]) {
+    s.inbox.push_bytes(data)
+    let at: u64 = 0
+    while s.phase != .Failed && s.inbox.len() - at >= 4 {
+        let v = s.inbox.view_of()
+        let n = (v[at].to_u64() << 24) | (v[at + 1].to_u64() << 16) | (v[at + 2].to_u64() << 8) | v[at + 3].to_u64()
+        if n == 0 || n > quasselglow.session.MAX_FRAME {
+            s.fail_with("The core sent an invalid frame")
+            break
+        }
+        if s.inbox.len() - at - 4 < n { break }
+        let frame: Vec<u8> = v[at + 4..at + 4 + n].to_vec()
+        at += 4 + n
+        let r = quasselglow.qt.Reader.new(move frame, s.long_ids)
+        // One value this client does not know should not cost the user the connection.
+        if (try s.frame(mut r)) is .Err(e) { s.status = "Skipped a message: ${e.why}" }
+    }
+    if at > 0 {
+        let rest: Vec<u8> = s.inbox.view_of()[at..s.inbox.len()].to_vec()
+        s.inbox.clear()
+        s.inbox.push_bytes(rest)
+    }
+}
+
+priv fn Session.frame(mut s: quasselglow.session.Session, mut r: quasselglow.qt.Reader) fails { quasselglow.qt.Bad } {
+    if s.phase != .Ready { return s.handshake(r.list(0)?) }
+    let count = r.unsigned(4)?
+    if count == 0 { return }
+    let kind = r.value(0)?.int()
+    if kind == 5 {
+        let echo = r.rest()
+        let w = s.packed(HEARTBEAT_REPLY, 1)
+        w.out.push_bytes(echo)
+        s.send(move w)
+        return
+    }
+    if kind == 6 {
+        s.missed_heartbeats = 0
+        return
+    }
+    let values: Vec<quasselglow.qt.Value> = []
+    for _i in 1..count { values.push(r.value(0)?) }
+    if kind == 1 && values.len() >= 3 { s.sync(values) }
+    if kind == 2 && values.len() >= 1 { s.rpc(values) }
+    if kind == 4 && values.len() >= 2 { s.init_data(values) }
+}
+
+/// Pairs `[key, value, key, value, ...]` from `from` on as a map.
+priv fn pairs(values: Vec<quasselglow.qt.Value>, from: u64) -> quasselglow.qt.Value {
+    let out: Vec<quasselglow.qt.Entry> = []
+    let i = from
+    while i + 1 < values.len() {
+        out.push(quasselglow.qt.Entry { key: values[i].text(), value: values[i + 1].clone() })
+        i += 2
+    }
+    .Map(move out)
+}
+
+priv fn Session.handshake(mut s: quasselglow.session.Session, values: Vec<quasselglow.qt.Value>) {
+    let m = pairs(values, 0)
+    let kind = m.at("MsgType").text()
+    if kind == "ClientInitAck" {
+        if !m.at("Configured").truthy() { return s.fail_with("The core is not set up yet") }
+        if m.at("FeatureList") is .List(items) {
+            for f in items { if f.text() == "LongMessageId" { s.long_ids = true } }
+        }
+        let w = quasselglow.qt.Writer.new(false)
+        w.count(6)
+        w.bytes("MsgType")
+        w.string("ClientLogin")
+        w.bytes("User")
+        w.string(s.user)
+        w.bytes("Password")
+        w.string(s.password)
+        s.send(move w)
+        s.password = ""
+        s.phase = .LoggingIn
+    } else if kind == "ClientInitReject" || kind == "ClientLoginReject" {
+        s.fail_with(m.at("Error").text())
+    } else if kind == "ClientLoginAck" {
+        s.phase = .WaitingForSession
+    } else if kind == "SessionInit" && s.phase == .WaitingForSession {
+        let state = m.at("SessionState")
+        if state.at("BufferInfos") is .List(items) {
+            for b in items { if b is .Buffer(info) { s.put_buffer(info) } }
+        }
+        s.phase = .Ready
+        if state.at("NetworkIds") is .List(items) {
+            for n in items { s.add_network(n.int()) }
+        }
+        s.status = "Connected"
+    } else {
+        s.fail_with("Unexpected answer from the core: ${kind}")
+    }
+}
+
+priv fn Session.add_network(mut s: quasselglow.session.Session, id: i64) {
+    if s.network_at(id) is .None {
+        s.networks.push(quasselglow.session.Network { id, name: "Network ${id}", nick: "", connected: false })
+    }
+    s.request_init("Network", "${id}")
+}
+
+pub fn Session.network_at(s: quasselglow.session.Session, id: i64) -> Option<u64> {
+    for i in 0..s.networks.len() { if s.networks[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Session.buffer_at(s: quasselglow.session.Session, id: i64) -> Option<u64> {
+    for i in 0..s.buffers.len() { if s.buffers[i].info.id == id { return .Some(i) } }
+    .None
+}
+
+priv fn Session.channel_at(s: quasselglow.session.Session, object: str) -> Option<u64> {
+    let slash = object.find("/") ?? 0
+    if slash == 0 { return .None }
+    let network = std.num.parse_i64(object[0..slash]) ?? 0
+    let name = object[slash + 1..object.len()].lower()
+    for i in 0..s.buffers.len() {
+        if s.buffers[i].info.network == network && s.buffers[i].info.name.lower() == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Session.put_buffer(mut s: quasselglow.session.Session, info: quasselglow.qt.BufferInfo) {
+    match s.buffer_at(info.id) {
+        .Some(i) => s.buffers[i].info = info.clone()
+        .None => s.buffers.push(quasselglow.session.Buffer { info: info.clone() })
+    }
+}
+
+priv fn Session.request_init(mut s: quasselglow.session.Session, class: str, object: str) {
+    let w = s.packed(INIT, 2)
+    w.bytes(class)
+    w.bytes(object)
+    s.send(move w)
+}
+
+/// Asks once for the latest messages and, for a channel, its topic and users.
+pub fn Session.open_buffer(mut s: quasselglow.session.Session, ix: u64) {
+    s.buffers[ix].unread = 0
+    s.buffers[ix].mention = false
+    if s.buffers[ix].requested || s.phase != .Ready { return }
+    s.buffers[ix].requested = true
+    let info = s.buffers[ix].info.clone()
+    let w = s.packed(SYNC, 8)
+    w.bytes("BacklogManager")
+    w.bytes("")
+    w.bytes("requestBacklog")
+    w.buffer_id(info.id)
+    w.msg_id(-1)
+    w.msg_id(-1)
+    w.int(quasselglow.session.BACKLOG)
+    w.int(0)
+    s.send(move w)
+    if info.kind == 2 { s.request_init("IrcChannel", "${info.network}/${info.name}") }
+}
+
+pub fn Session.say(mut s: quasselglow.session.Session, ix: u64, text: str) {
+    if s.phase != .Ready || text.trim().is_empty() { return }
+    let w = s.packed(RPC, 3)
+    w.bytes("2sendInput(BufferInfo,QString)")
+    w.buffer_info(s.buffers[ix].info)
+    w.string(text)
+    s.send(move w)
+}
+
+/// Sends a heartbeat stamped `unix_ms`. False once the core has left two unanswered.
+pub fn Session.heartbeat(mut s: quasselglow.session.Session, unix_ms: u64) -> bool {
+    if s.phase != .Ready { return true }
+    if s.missed_heartbeats >= 2 { return false }
+    s.missed_heartbeats += 1
+    let w = s.packed(HEARTBEAT, 1)
+    w.out.push_u32_be(16)
+    w.out.push_byte(0)
+    w.out.push_u32_be((unix_ms / 86_400_000 + 2_440_588).to_u32())
+    w.out.push_u32_be((unix_ms % 86_400_000).to_u32())
+    w.out.push_byte(1)
+    s.send(move w)
+    true
+}
+
+/// Keeps `lines` ordered by id and free of repeats.
+pub fn Session.add_line(mut s: quasselglow.session.Session, m: quasselglow.qt.Message, live: bool) {
+    s.put_buffer_if_new(m.buffer)
+    let ix = s.buffer_at(m.buffer.id) ?? 0
+    let lo: u64 = 0
+    let hi = s.buffers[ix].lines.len()
+    // New messages belong last, so look there before searching.
+    if hi > 0 && s.buffers[ix].lines[hi - 1].id < m.id { lo = hi }
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if s.buffers[ix].lines[mid].id < m.id { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < s.buffers[ix].lines.len() && s.buffers[ix].lines[lo].id == m.id { return }
+    // `lo` is at most the length, so the insert cannot fail.
+    s.buffers[ix].lines.insert(lo, m.clone()) ?? ()
+    s.buffers[ix].rev += 1
+    if live && (m.kind == 1 || m.kind == 2 || m.kind == 4) && m.flags & 1 == 0 { s.buffers[ix].unread += 1; if m.flags & 2 != 0 { s.buffers[ix].mention = true } }
+}
+
+priv fn Session.put_buffer_if_new(mut s: quasselglow.session.Session, info: quasselglow.qt.BufferInfo) {
+    if s.buffer_at(info.id) is .None { s.put_buffer(info) }
+}
+
+priv fn Session.sync(mut s: quasselglow.session.Session, v: Vec<quasselglow.qt.Value>) {
+    let class = v[0].text()
+    let object = v[1].text()
+    let slot = v[2].text()
+    if class == "BacklogManager" {
+        let at: u64 = if slot == "receiveBacklog" { 8 } else if slot == "receiveBacklogForward" { 9 } else { return }
+        if at >= v.len() { return }
+        if v[at] is .List(items) {
+            // The core sends the newest first; walking backwards makes each insert an append.
+            let i = items.len()
+            while i > 0 {
+                i -= 1
+                if items[i] is .Msg(m) { s.add_line(m, false) }
+            }
+        }
+    } else if class == "IrcChannel" && v.len() > 3 {
+        if s.channel_at(object) is .Some(ix) { s.channel_sync(ix, slot, v) }
+    } else if class == "Network" && v.len() > 3 {
+        let id = std.num.parse_i64(object) ?? 0
+        if s.network_at(id) is .Some(ix) {
+            if slot == "setNetworkName" { s.networks[ix].name = v[3].text() }
+            if slot == "setMyNick" { s.networks[ix].nick = v[3].text() }
+            if slot == "setConnected" { s.networks[ix].connected = v[3].truthy() }
+        }
+    }
+}
+
+priv fn Session.set_user(mut s: quasselglow.session.Session, ix: u64, nick: str, modes: str) {
+    if nick.is_empty() { return }
+    for i in 0..s.buffers[ix].users.len() {
+        if s.buffers[ix].users[i].nick == nick {
+            s.buffers[ix].users[i].modes = modes.clone()
+            return
+        }
+    }
+    s.buffers[ix].users.push(quasselglow.session.User { nick: nick.clone(), modes: modes.clone() })
+}
+
+priv fn Session.modes_of(s: quasselglow.session.Session, ix: u64, nick: str) -> str {
+    for u in s.buffers[ix].users { if u.nick == nick { return u.modes.clone() } }
+    ""
+}
+
+priv fn Session.channel_sync(mut s: quasselglow.session.Session, ix: u64, slot: str, v: Vec<quasselglow.qt.Value>) {
+    if slot == "setTopic" {
+        s.buffers[ix].topic = v[3].text()
+    } else if slot == "part" {
+        let nick = v[3].text()
+        s.buffers[ix].users.retain { u => u.nick != nick }
+    } else if slot == "joinIrcUsers" && v.len() > 4 {
+        if v[3] is .List(nicks) {
+            for i in 0..nicks.len() {
+                let modes = if v[4] is .List(ms) { if i < ms.len() { ms[i].text() } else { "" } } else { "" }
+                s.set_user(ix, nicks[i].text(), modes)
+            }
+        }
+        s.sort_users(ix)
+    } else if v.len() > 4 {
+        let nick = v[3].text()
+        let change = v[4].text()
+        let had = s.modes_of(ix, nick)
+        if slot == "setUserModes" { s.set_user(ix, nick, change) }
+        if slot == "addUserMode" && !had.contains(change) { s.set_user(ix, nick, "${had}${change}") }
+        if slot == "removeUserMode" { s.set_user(ix, nick, had.replace(change, "")) }
+        s.sort_users(ix)
+    }
+}
+
+/// Where a user sorts: owner, admin, op, half-op, voice, then everyone else.
+pub fn rank(modes: str) -> u64 {
+    if modes.contains("q") { 0 } else if modes.contains("a") { 1 } else if modes.contains("o") { 2 } else if modes.contains("h") { 3 } else if modes.contains("v") { 4 } else { 5 }
+}
+
+priv fn Session.sort_users(mut s: quasselglow.session.Session, ix: u64) {
+    s.buffers[ix].users.sort_by { a, b =>
+        let ra = quasselglow.session.rank(a.modes)
+        let rb = quasselglow.session.rank(b.modes)
+        if ra != rb { ra.cmp(rb) } else { a.nick.lower().cmp(b.nick.lower()) }
+    }
+}
+
+priv fn Session.rpc(mut s: quasselglow.session.Session, v: Vec<quasselglow.qt.Value>) {
+    let signal = v[0].text()
+    if signal == "2disconnectFromCore()" { return s.fail_with("Disconnected by the core") }
+    if v.len() < 2 { return }
+    if signal == "2displayMsg(Message)" {
+        if v[1] is .Msg(m) { s.add_line(m, true) }
+    } else if signal == "2bufferInfoUpdated(BufferInfo)" {
+        if v[1] is .Buffer(b) { s.put_buffer(b) }
+    } else if signal == "2networkCreated(NetworkId)" {
+        s.add_network(v[1].int())
+    } else if signal == "2networkRemoved(NetworkId)" {
+        let id = v[1].int()
+        s.networks.retain { n => n.id != id }
+        s.buffers.retain { b => b.info.network != id }
+    }
+}
+
+priv fn Session.init_data(mut s: quasselglow.session.Session, v: Vec<quasselglow.qt.Value>) {
+    let class = v[0].text()
+    let object = v[1].text()
+    let m = pairs(v, 2)
+    if class == "Network" {
+        let id = std.num.parse_i64(object) ?? 0
+        if s.network_at(id) is .Some(ix) {
+            s.networks[ix].name = m.at("networkName").text()
+            s.networks[ix].nick = m.at("myNick").text()
+            s.networks[ix].connected = m.at("isConnected").truthy()
+        }
+    } else if class == "IrcChannel" {
+        if s.channel_at(object) is .Some(ix) {
+            s.buffers[ix].topic = m.at("topic").text()
+            s.buffers[ix].users.clear()
+            if m.at("UserModes") is .Map(entries) {
+                for e in entries { s.set_user(ix, e.key, e.value.text()) }
+            }
+            s.sort_users(ix)
+        }
+    }
+}

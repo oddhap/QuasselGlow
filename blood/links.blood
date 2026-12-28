@@ -1,0 +1,59 @@
+/// Web addresses in message text.
+namespace quasselglow
+
+/// Bytes `from..to` of a text belong to address number `link`.
+@derive(Copy, Eq, Show)
+pub struct Mark { pub from: u64, pub to: u64, pub link: u64 }
+
+pub struct Found { pub marks: Vec<quasselglow.Mark> = [], pub urls: Vec<str> = [] }
+
+priv fn starts_at(b: Vec<u8>, at: u64, word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    if at + w.len() > b.len() { return false }
+    for i in 0..w.len() {
+        let c = b[at + i]
+        if (if c >= 'A' && c <= 'Z' { c + 32 } else { c }) != w[i] { return false }
+    }
+    true
+}
+
+/// The addresses in `s`: `http://`, `https://` or `www.` up to a space, quote or angle bracket,
+/// without the punctuation that ends a sentence.
+pub fn find_links(s: str) -> quasselglow.Found {
+    let out = quasselglow.Found {}
+    if !s.contains(".") && !s.contains("://") { return out }
+    let b = std.bytes.of_str(s)
+    let i: u64 = 0
+    while i < b.len() {
+        let bare = starts_at(b, i, "www.")
+        let head: u64 = if bare { 4 } else if starts_at(b, i, "http://") { 7 } else if starts_at(b, i, "https://") { 8 } else { 0 }
+        if head == 0 { i += 1; continue }
+        let end = i
+        let opened = false
+        while end < b.len() && b[end] > ' ' && b[end] != '"' && b[end] != '<' && b[end] != '>' {
+            if b[end] == '(' { opened = true }
+            end += 1
+        }
+        while end > i + head {
+            let c = b[end - 1]
+            if c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || (c == ')' && !opened) { end -= 1 } else { break }
+        }
+        if end > i + head {
+            out.marks.push(quasselglow.Mark { from: i, to: end, link: out.urls.len() })
+            out.urls.push(if bare { "https://${s[i..end]}" } else { s[i..end].clone() })
+        }
+        i = end + 1
+    }
+    out
+}
+
+/// The marks inside `from..to`, counted from `from`.
+pub fn clip_marks(marks: Vec<quasselglow.Mark>, from: u64, to: u64) -> Vec<quasselglow.Mark> {
+    let out: Vec<quasselglow.Mark> = []
+    for m in marks {
+        let a = std.num.max(m.from, from)
+        let z = std.num.min(m.to, to)
+        if a < z { out.push(quasselglow.Mark { from: a - from, to: z - from, link: m.link }) }
+    }
+    out
+}

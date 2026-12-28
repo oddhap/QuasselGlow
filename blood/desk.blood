@@ -1,0 +1,18 @@
+/// The browser and the desktop keyring; see `native/qg_desk.c`.
+namespace quasselglow
+
+pub const FIND: u32 = 1
+pub const KEEP: u32 = 2
+pub const FORGET: u32 = 3
+
+pub extern service Desk {
+    /// 1 when the browser was asked to open `url`.
+    fn browse(url: [u8]) -> u32 = "qg_desk_browse";
+    /// Starts one keyring job. 0 when it cannot.
+    fn start(op: u32, account: [u8], secret: [u8]) -> u64 = "qg_desk_start";
+    /// 0 while it runs, 1 done, 2 failed.
+    fn state(job: u64) -> u32 = "qg_desk_state";
+    fn fd(job: u64) -> i32 = "qg_desk_fd";
+    fn text(job: u64, mut out: [u8]) -> u64 = "qg_desk_text";
+    fn close(job: u64) = "qg_desk_close";
+}

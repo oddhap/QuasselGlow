@@ -1,0 +1,362 @@
+/// Qt DataStream values as the Quassel core sends them.
+namespace quasselglow.qt
+
+/// The stream ended early, or held something this client cannot read.
+@derive(Eq, Show)
+pub struct Bad { pub why: str }
+
+@derive(Eq, Show)
+pub struct BufferInfo {
+    pub id: i64
+    pub network: i64
+    pub kind: i64
+    pub group: i64
+    pub name: str
+}
+
+@derive(Eq, Show)
+pub struct Message {
+    pub id: i64
+    pub time: u64
+    pub kind: u64
+    pub flags: u8
+    pub buffer: quasselglow.qt.BufferInfo
+    pub sender: str
+    pub text: str
+}
+
+pub struct Entry { pub key: str, pub value: quasselglow.qt.Value }
+
+/// A QVariant. Every integer and id type is widened to `Int`; byte arrays are read as UTF-8 text.
+pub enum Value {
+    Null
+    Bool(bool)
+    Int(i64)
+    Str(str)
+    List(Vec<quasselglow.qt.Value>)
+    Map(Vec<quasselglow.qt.Entry>)
+    Buffer(quasselglow.qt.BufferInfo)
+    Msg(quasselglow.qt.Message)
+}
+
+pub const MAX_DEPTH: u64 = 48
+
+pub struct Reader {
+    data: Vec<u8>
+    pub pos: u64 = 0
+    pub long_ids: bool = false
+}
+
+pub fn Reader.new(move data: Vec<u8>, long_ids: bool) -> quasselglow.qt.Reader {
+    quasselglow.qt.Reader { data: move data, long_ids }
+}
+
+priv fn bad(why: str) -> quasselglow.qt.Bad { quasselglow.qt.Bad { why: why.clone() } }
+
+pub fn Reader.remaining(r: quasselglow.qt.Reader) -> u64 { r.data.len() - r.pos }
+
+priv fn need(r: quasselglow.qt.Reader, n: u64) fails { quasselglow.qt.Bad } {
+    if n > r.data.len() - r.pos { fail bad("unexpected end of stream") }
+}
+
+pub fn Reader.unsigned(mut r: quasselglow.qt.Reader, size: u64) -> u64 fails { quasselglow.qt.Bad } {
+    need(r, size)?
+    let out: u64 = 0
+    for i in 0..size { out = (out << 8) | r.data[r.pos + i].to_u64() }
+    r.pos += size
+    out
+}
+
+pub fn Reader.signed(mut r: quasselglow.qt.Reader, size: u64) -> i64 fails { quasselglow.qt.Bad } {
+    let raw = r.unsigned(size)?
+    let sign: u64 = 1 << (size * 8 - 1)
+    if raw < sign { return raw.to_i64() }
+    // Two's complement without relying on wrapping arithmetic.
+    let below = (sign - 1) - (raw - sign)
+    -1 - below.to_i64()
+}
+
+/// Copies what is left, used to echo a heartbeat unchanged.
+pub fn Reader.rest(r: quasselglow.qt.Reader) -> Vec<u8> { r.data.slice(r.pos, r.data.len()) }
+
+priv fn push_scalar(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+/// UTF-8 text, with each malformed byte replaced by U+FFFD.
+pub fn text_lossy(raw: [u8]) -> str {
+    if raw.is_valid_utf8() { return std.text.from_utf8_slice(raw) ?? "" }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw[i]
+        let n: u64 = if b < 0x80 { 1 } else if b >= 0xC2 && b < 0xE0 { 2 } else if b >= 0xE0 && b < 0xF0 { 3 } else if b >= 0xF0 && b < 0xF5 { 4 } else { 0 }
+        if n > 0 && i + n <= raw.len() && raw[i..i + n].is_valid_utf8() {
+            out.push_bytes(raw[i..i + n])
+            i += n
+        } else {
+            push_scalar(mut out, 0xFFFD)
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn Reader.byte_array(mut r: quasselglow.qt.Reader) -> str fails { quasselglow.qt.Bad } {
+    let n = r.unsigned(4)?
+    if n == 0xFFFF_FFFF { return "" }
+    need(r, n)?
+    let from = r.pos
+    r.pos += n
+    quasselglow.qt.text_lossy(r.data.view_of()[from..from + n])
+}
+
+pub fn Reader.string(mut r: quasselglow.qt.Reader) -> str fails { quasselglow.qt.Bad } {
+    let n = r.unsigned(4)?
+    if n == 0xFFFF_FFFF || n == 0 { return "" }
+    if n % 2 != 0 { fail bad("odd QString length") }
+    need(r, n)?
+    let out = std.bytes.Bytes.with_capacity(n / 2 + 4)
+    let end = r.pos + n
+    while r.pos < end {
+        let u = r.unsigned(2)?.to_u32()
+        if u >= 0xD800 && u < 0xDC00 && r.pos + 2 <= end {
+            let lo = r.unsigned(2)?.to_u32()
+            if lo >= 0xDC00 && lo < 0xE000 {
+                push_scalar(mut out, 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00))
+            } else {
+                push_scalar(mut out, 0xFFFD)
+                r.pos -= 2
+            }
+        } else if u >= 0xD800 && u < 0xE000 {
+            push_scalar(mut out, 0xFFFD)
+        } else {
+            push_scalar(mut out, u)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn Reader.buffer_info(mut r: quasselglow.qt.Reader) -> quasselglow.qt.BufferInfo fails { quasselglow.qt.Bad } {
+    let id = r.signed(4)?
+    let network = r.signed(4)?
+    let kind = r.signed(2)?
+    let group = r.unsigned(4)?.to_i64()
+    let name = r.byte_array()?
+    quasselglow.qt.BufferInfo { id, network, kind, group, name: move name }
+}
+
+priv fn msg_id(mut r: quasselglow.qt.Reader) -> i64 fails { quasselglow.qt.Bad } {
+    if r.long_ids { r.signed(8)? } else { r.signed(4)? }
+}
+
+pub fn Reader.message(mut r: quasselglow.qt.Reader) -> quasselglow.qt.Message fails { quasselglow.qt.Bad } {
+    let id = msg_id(mut r)?
+    let time = r.unsigned(4)?
+    let kind = r.unsigned(4)?
+    let flags = r.unsigned(1)?.to_u8()
+    let buffer = r.buffer_info()?
+    let sender = r.byte_array()?
+    let text = r.byte_array()?
+    quasselglow.qt.Message { id, time, kind, flags, buffer: move buffer, sender: move sender, text: move text }
+}
+
+pub fn Reader.list(mut r: quasselglow.qt.Reader, depth: u64) -> Vec<quasselglow.qt.Value> fails { quasselglow.qt.Bad } {
+    let n = r.unsigned(4)?
+    // Every item takes at least one byte, so a hostile count cannot spin past the frame.
+    need(r, n)?
+    let out: Vec<quasselglow.qt.Value> = []
+    for _i in 0..n { out.push(r.value(depth + 1)?) }
+    out
+}
+
+pub fn Reader.map(mut r: quasselglow.qt.Reader, depth: u64) -> Vec<quasselglow.qt.Entry> fails { quasselglow.qt.Bad } {
+    let n = r.unsigned(4)?
+    need(r, n)?
+    let out: Vec<quasselglow.qt.Entry> = []
+    for _i in 0..n {
+        let key = r.string()?
+        let value = r.value(depth + 1)?
+        out.push(quasselglow.qt.Entry { key: move key, value: move value })
+    }
+    out
+}
+
+priv fn user_value(mut r: quasselglow.qt.Reader, depth: u64) -> quasselglow.qt.Value fails { quasselglow.qt.Bad } {
+    let raw = r.byte_array()?
+    let name = raw.replace("\0", "")
+    if name == "BufferId" || name == "NetworkId" || name == "IdentityId" { return .Int(r.signed(4)?) }
+    if name == "MsgId" { return .Int(msg_id(mut r)?) }
+    if name == "PeerPtr" { return .Int(r.signed(8)?) }
+    if name == "BufferInfo" { return .Buffer(r.buffer_info()?) }
+    if name == "Message" { return .Msg(r.message()?) }
+    if name == "Identity" || name == "NetworkInfo" || name == "Network::Server" { return .Map(r.map(depth)?) }
+    fail bad("unsupported Qt user type: ${name}")
+}
+
+pub fn Reader.value(mut r: quasselglow.qt.Reader, depth: u64) -> quasselglow.qt.Value fails { quasselglow.qt.Bad } {
+    if depth > quasselglow.qt.MAX_DEPTH { fail bad("values nested too deeply") }
+    let tag = r.unsigned(4)?
+    let _null = r.unsigned(1)?
+    match tag {
+        0 => .Null
+        1 => .Bool(r.unsigned(1)? != 0)
+        2 => .Int(r.signed(4)?)
+        3 => .Int(r.unsigned(4)?.to_i64())
+        7 | 133 => .Int(r.unsigned(2)?.to_i64())
+        8 => .Map(r.map(depth)?)
+        9 => .List(r.list(depth)?)
+        10 => .Str(r.string()?)
+        11 => {
+            let n = r.unsigned(4)?
+            need(r, n)?
+            let out: Vec<quasselglow.qt.Value> = []
+            for _i in 0..n { out.push(.Str(r.string()?)) }
+            .List(move out)
+        }
+        12 => .Str(r.byte_array()?)
+        14 | 15 => .Int(r.unsigned(4)?.to_i64())
+        16 => {
+            let _day = r.unsigned(4)?
+            let ms = r.unsigned(4)?
+            let _spec = r.unsigned(1)?
+            .Int(ms.to_i64())
+        }
+        127 => user_value(mut r, depth)?
+        129 | 132 => .Int(r.signed(8)?)
+        130 => .Int(r.signed(2)?)
+        131 => .Int(r.signed(1)?)
+        134 => .Int(r.unsigned(1)?.to_i64())
+        138 => r.value(depth + 1)?
+        _ => fail bad("unsupported Qt variant type ${tag}")
+    }
+}
+
+pub fn Value.text(v: quasselglow.qt.Value) -> str {
+    match v { .Str(s) => s.clone(), .Int(n) => "${n}", _ => "" }
+}
+
+pub fn Value.int(v: quasselglow.qt.Value) -> i64 {
+    match v { .Int(n) => n, .Bool(b) => if b { 1 } else { 0 }, _ => 0 }
+}
+
+pub fn Value.truthy(v: quasselglow.qt.Value) -> bool { v.int() != 0 }
+
+/// The entry named `key`, or null.
+pub fn Value.at(v: quasselglow.qt.Value, key: str) -> quasselglow.qt.Value {
+    if v is .Map(entries) {
+        for e in entries { if e.key == key { return e.value.clone() } }
+    }
+    .Null
+}
+
+/// Writes QVariants, big-endian.
+pub struct Writer { pub out: std.bytes.Bytes, pub long_ids: bool = false }
+
+pub fn Writer.new(long_ids: bool) -> quasselglow.qt.Writer {
+    quasselglow.qt.Writer { out: std.bytes.Bytes.new(), long_ids }
+}
+
+priv fn head(mut w: quasselglow.qt.Writer, tag: u32) {
+    w.out.push_u32_be(tag)
+    w.out.push_byte(0)
+}
+
+priv fn raw_i32(mut w: quasselglow.qt.Writer, n: i64) {
+    let bits: u64 = if n >= 0 { n.to_u64() } else { 0xFFFF_FFFF - (-1 - n).to_u64() }
+    w.out.push_u32_be(bits.to_u32())
+}
+
+pub fn Writer.count(mut w: quasselglow.qt.Writer, n: u32) { w.out.push_u32_be(n) }
+
+pub fn Writer.short(mut w: quasselglow.qt.Writer, n: u16) {
+    head(mut w, 130)
+    w.out.push_u16_be(n)
+}
+
+pub fn Writer.int(mut w: quasselglow.qt.Writer, n: i64) {
+    head(mut w, 2)
+    raw_i32(mut w, n)
+}
+
+pub fn Writer.uint(mut w: quasselglow.qt.Writer, n: u32) {
+    head(mut w, 3)
+    w.out.push_u32_be(n)
+}
+
+pub fn Writer.bytes(mut w: quasselglow.qt.Writer, s: str) {
+    head(mut w, 12)
+    raw_bytes(mut w, s)
+}
+
+priv fn raw_bytes(mut w: quasselglow.qt.Writer, s: str) {
+    w.out.push_u32_be(s.len().to_u32())
+    w.out.push_str(s)
+}
+
+priv fn raw_string(mut w: quasselglow.qt.Writer, s: str) {
+    let units: Vec<u16> = []
+    for c in s.chars() {
+        if c >= 0x10000 {
+            let rest = c - 0x10000
+            units.push((0xD800 + (rest >> 10)).to_u16())
+            units.push((0xDC00 + (rest & 0x3FF)).to_u16())
+        } else {
+            units.push(c.to_u16())
+        }
+    }
+    w.out.push_u32_be((units.len() * 2).to_u32())
+    for u in units { w.out.push_u16_be(u) }
+}
+
+pub fn Writer.string(mut w: quasselglow.qt.Writer, s: str) {
+    head(mut w, 10)
+    raw_string(mut w, s)
+}
+
+pub fn Writer.string_list(mut w: quasselglow.qt.Writer, items: Vec<str>) {
+    head(mut w, 11)
+    w.out.push_u32_be(items.len().to_u32())
+    for s in items { raw_string(mut w, s) }
+}
+
+priv fn user(mut w: quasselglow.qt.Writer, name: str) {
+    head(mut w, 127)
+    w.out.push_u32_be((name.len() + 1).to_u32())
+    w.out.push_str(name)
+    w.out.push_byte(0)
+}
+
+pub fn Writer.buffer_id(mut w: quasselglow.qt.Writer, id: i64) {
+    user(mut w, "BufferId")
+    raw_i32(mut w, id)
+}
+
+pub fn Writer.msg_id(mut w: quasselglow.qt.Writer, id: i64) {
+    user(mut w, "MsgId")
+    if w.long_ids { w.out.push_u32_be(if id < 0 { 0xFFFF_FFFF } else { (id.to_u64() >> 32).to_u32() }) }
+    raw_i32(mut w, if id < 0 { id } else { (id.to_u64() & 0xFFFF_FFFF).to_i64() })
+}
+
+pub fn Writer.buffer_info(mut w: quasselglow.qt.Writer, b: quasselglow.qt.BufferInfo) {
+    user(mut w, "BufferInfo")
+    raw_i32(mut w, b.id)
+    raw_i32(mut w, b.network)
+    w.out.push_u16_be(b.kind.to_u16())
+    w.out.push_u32_be(b.group.to_u32())
+    raw_bytes(mut w, b.name)
+}

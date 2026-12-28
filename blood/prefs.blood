@@ -1,0 +1,45 @@
+/// What is remembered about the connection between runs. The password is never here: it goes to
+/// the desktop keyring, and `kept` names the entry.
+namespace quasselglow
+
+pub struct Prefs {
+    pub host: str = ""
+    pub port: str = "4242"
+    pub user: str = ""
+    pub trust: bool = false
+    pub remember: bool = false
+    pub on_start: bool = false
+    pub again: bool = true
+    pub kept: str = ""
+}
+
+pub fn Prefs.to_text(p: quasselglow.Prefs) -> str {
+    let user = if p.remember { p.user.clone() } else { "" }
+    let on_start = p.remember && p.on_start
+    "host=${one_line(p.host)}\nport=${one_line(p.port)}\nuser=${one_line(user)}\ntrust=${p.trust}\nremember=${p.remember}\non_start=${on_start}\nreconnect=${p.again}\nkeyring=${one_line(p.kept)}\n"
+}
+
+priv fn one_line(s: str) -> str { s.replace("\n", " ").trim().clone() }
+
+/// Lines it does not know are skipped, and what is missing keeps its default.
+pub fn prefs_of(text: str) -> quasselglow.Prefs {
+    let p = quasselglow.Prefs {}
+    for line in text.lines() {
+        let eq = line.find("=") ?? 0
+        if eq == 0 { continue }
+        let value = line[eq + 1..line.len()].trim().clone()
+        let on = value == "true"
+        match line[0..eq] {
+            "host" => p.host = move value
+            "port" => { if !value.is_empty() { p.port = move value } }
+            "user" => p.user = move value
+            "trust" => p.trust = on
+            "remember" => p.remember = on
+            "on_start" => p.on_start = on
+            "reconnect" => p.again = on
+            "keyring" => p.kept = move value
+            _ => {}
+        }
+    }
+    p
+}

@@ -1,0 +1,446 @@
+/// The modern window: rounded cards for brand, status and connection, then networks, chat and
+/// users, with the composer below. Sizes follow the C# app's ModernMainWindow.
+namespace quasselglow
+
+const EDGE: f32 = 18.0
+const GAP: f32 = 14.0
+const TOP_H: f32 = 124.0
+const HEAD_H: f32 = 76.0
+const COMPOSER_H: f32 = 76.0
+const USERS_W: f32 = 266.0
+const CONNECT_W: f32 = 356.0
+const USER_H: f32 = 50.0
+
+fn App.side_w(a: quasselglow.App) -> f32 { if a.w < 1100.0 { 240.0 } else { 290.0 } }
+
+fn App.users_w(a: quasselglow.App) -> f32 { if !a.show_users { 0.0 } else if a.w < 1100.0 { 220.0 } else { USERS_W } }
+
+/// Height of the row that holds networks, chat and users.
+fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - EDGE * 2.0 - TOP_H - COMPOSER_H - GAP * 2.0, 120.0) }
+
+fn App.log_h(a: quasselglow.App) -> f32 { a.body_h() - HEAD_H - 10.0 }
+
+fn App.people_h(a: quasselglow.App) -> f32 { a.body_h() - HEAD_H - 2.0 }
+
+fn App.card_w(a: quasselglow.App) -> f32 {
+    let users = a.users_w()
+    a.w - EDGE * 2.0 - a.side_w() - GAP - (if users > 0.0 { users + GAP } else { 0.0 }) - 38.0
+}
+
+priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+priv fn font(pt: f32, face: u8) -> ui.Font { ui.Font { size_pt: pt, face, explicit_face: true } }
+
+priv fn ink(c: u32, pt: f32, face: u8) -> ui.Style { ui.Style { color: .Some(rgb(c)), font: font(pt, face) } }
+
+priv fn card(k: quasselglow.Look, pad_x: f32, pad_y: f32) -> ui.Style {
+    ui.Style { bg: .Some(rgb(k.panel)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 18.0, pad: ui.Insets.xy(pad_x, pad_y), clip_children: true }
+}
+
+/// The outlined blue pill: Settings, Edit, Users, Close.
+priv fn pill(k: quasselglow.Look) -> ui.Style {
+    ui.Style {
+        bg: .Some(rgb(k.sky)), hover_bg: .Some(ui.Color.mix_srgb(rgb(k.sky), rgb(k.accent), 0.18)), border: .Some(rgb(k.accent)), border_w: 1.0
+        radius: 18.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(k.accent)), font: font(14.0, FACE_SEMI)
+    }
+}
+
+priv fn solid(c: u32) -> ui.Style {
+    ui.Style {
+        bg: .Some(rgb(c)), hover_bg: .Some(ui.Color.mix_srgb(rgb(c), rgb(0x000000), 0.10)), radius: 8.0
+        pad: ui.Insets.xy(12.0, 8.0), color: .Some(rgb(0xFFFFFF)), font: font(14.0, FACE_TEXT)
+    }
+}
+
+priv fn input(k: quasselglow.Look, empty: bool) -> ui.Style {
+    ui.Style { bg: .Some(rgb(k.panel)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 0.0), color: .Some(rgb(if empty { k.ink_soft } else { k.ink })), caret_ink: .Some(rgb(k.ink)), font: font(14.0, FACE_TEXT) }
+}
+
+/// Text on one line, cut with an ellipsis to `room` points.
+priv fn fit(a: quasselglow.App, s: str, room: f32) -> str {
+    if a.widths.text(s, true) <= room { return s.clone() }
+    let x = a.widths.char('.', true) * 3.0
+    let end: u64 = 0
+    for c in s.chars() {
+        x += a.widths.char(c, true)
+        if x > room { break }
+        end += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    }
+    "${s[0..end]}..."
+}
+
+/// A short text on its own rounded background; text nodes alone paint none.
+priv fn tag(mut v: ui.View<quasselglow.Msg>, key: str, text: str, s: ui.Style) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, style: v.style(s) }) { mut v => v.text("t", text, v.style(ui.Style { color: s.color, font: s.font })) }
+}
+
+priv fn two_lines(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, top: str, below: str) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text("top", top, v.style(ink(k.ink, 14.0, FACE_SEMI)))
+        v.text("below", below, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
+    }
+}
+
+priv fn draw_top(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let side = a.side_w()
+    v.row("top", ui.Box { h: .Fixed(TOP_H), gap: GAP }) { mut v =>
+        v.col("brand", ui.Box { w: .Fixed(side), h: .Fill, justify: .SpaceBetween, style: v.style(card(k, 18.0, 13.0)) }) { mut v =>
+            v.col("name", ui.Box { h: .Fixed(48.0) }) { mut v =>
+                v.text_box("quassel", "Quassel", .Fill, .Fixed(28.0), v.style(ink(k.ink, 26.0, FACE_BOLD)))
+                v.text_box("glow", "Glow", .Fill, .Fixed(20.0), v.style(ink(k.accent, 19.0, FACE_SEMI)))
+            }
+            v.row("theme", ui.Box { align: .Center }) { mut v =>
+                two_lines(k, mut v, "words", "Theme", if a.dark { "Glow / Dark" } else { "Glow / Light" })
+                v.button_styled("settings", "Settings", v.style(pill(k)), .Settings)
+            }
+        }
+        draw_status(a, k, mut v)
+        draw_connection(a, k, mut v)
+    }
+}
+
+priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let room = a.w - EDGE * 2.0 - a.side_w() - CONNECT_W - GAP * 2.0 - 62.0
+    let (title, dot) = if a.session.phase == .Ready { ("Connected", 0x0F8C63u32) }
+        else if a.retrying { ("Reconnecting...", 0x0F766Eu32) }
+        else if a.link != 0 { ("Connecting", 0x0F766Eu32) }
+        else if a.session.phase == .Failed { ("Connection error", 0xC2410Cu32) }
+        else { ("Disconnected", 0x64748Bu32) }
+    let host = a.host.value.trim()
+    let detail = if a.session.phase == .Failed { a.notice.clone() } else if !a.warning.is_empty() { a.warning.clone() } else if host.is_empty() { "No core chosen yet" } else if a.user.value.is_empty() { "${host}:${a.port.value}" } else { "${host}:${a.port.value} as ${a.user.value}" }
+    let network = "No network selected"
+    if a.current_ix() is .Some(ix) {
+        if a.session.network_at(a.session.buffers[ix].info.network) is .Some(n) { network = a.session.networks[n].name.clone() }
+    }
+    let wide = room > 380.0
+    v.row("status", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(card(k, 18.0, 14.0)) }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(rgb(dot)), radius: 6.0 }) })
+        two_lines(k, mut v, "words", title, fit(a, detail, if wide { room - 180.0 } else { room }))
+        if wide {
+            v.row("net", ui.Box { w: .Hug, min_w: 148.0, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(k.sand)), radius: 16.0, pad: ui.Insets.xy(12.0, 7.0) }) }) { mut v =>
+                v.text("name", fit(a, network, 150.0), v.style(ink(k.ink, 14.0, FACE_TEXT)))
+            }
+        }
+    }
+}
+
+priv fn draw_connection(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let summary = if a.session.phase == .Ready { "${a.session.networks.len()} networks | ${a.session.buffers.len()} buffers" } else { "No active session" }
+    v.col("connection", ui.Box { w: .Fixed(CONNECT_W), h: .Fill, gap: 12.0, style: v.style(card(k, 16.0, 14.0)) }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            two_lines(k, mut v, "words", "Connection", summary)
+            v.button_styled("edit", "Edit", v.style(pill(k)), .Edit)
+            if a.link != 0 || a.retrying || a.session.phase == .Ready { v.button_styled("bye", "Disconnect", v.style(solid(k.rust)), .Disconnect) }
+            else { v.button_styled("go", "Connect", v.style(solid(k.accent)), .Connect) }
+        }
+        v.row("chips", ui.Box { gap: 8.0 }) { mut v =>
+            let chip = ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 15.0, pad: ui.Insets.xy(10.0, 6.0), ..ink(k.ink, 13.0, FACE_TEXT) }
+            let host = a.host.value.trim()
+            if !host.is_empty() { tag(mut v, "host", fit(a, "${host}:${a.port.value}", 130.0), chip) }
+            if !a.user.value.is_empty() { tag(mut v, "user", fit(a, a.user.value, 70.0), chip) }
+            tag(mut v, "tls", if a.trust { "Insecure TLS" } else { "TLS" }, chip)
+        }
+    }
+}
+
+priv fn badge(mut v: ui.View<quasselglow.Msg>, key: str, text: str, bg: u32, fg: u32, edge: u32) {
+    tag(mut v, key, text, ui.Style { bg: .Some(rgb(bg)), border: .Some(rgb(edge)), border_w: 1.0, radius: 11.0, pad: ui.Insets.xy(8.0, 4.0), ..ink(fg, 11.0, FACE_SEMI) })
+}
+
+priv fn draw_networks(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let side = a.side_w()
+    let soft = v.style(ink(k.ink_soft, 12.0, FACE_TEXT))
+    let name = v.style(ink(k.ink, 14.0, FACE_SEMI))
+    let idle = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(ui.Color.clear()), hover_bg: .Some(rgb(k.prefix)) })
+    let picked = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(rgb(k.accent)), bg: .Some(rgb(k.sky)) })
+    let hot = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(ui.Color.clear()), bg: .Some(rgb(k.sand)) })
+    v.col("networks", ui.Box { w: .Fixed(side), h: .Fill, gap: 14.0, style: v.style(card(k, 16.0, 16.0)) }) { mut v =>
+        v.text("title", "Network", v.style(ink(k.ink, 16.0, FACE_SEMI)))
+        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            for n in a.session.networks {
+                v.col("n${n.id}", ui.Box { gap: 10.0, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), ..card(k, 12.0, 12.0) }) }) { mut v =>
+                    v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                            v.text("name", fit(a, n.name, side - 104.0 - std.num.min(a.widths.text(n.nick, true) * 0.86, 90.0)), v.style(ink(k.ink, 14.0, FACE_BOLD)))
+                            v.text("state", if n.connected { "Connected" } else { "Disconnected" }, soft)
+                        }
+                        if !n.nick.is_empty() { tag(mut v, "nick", fit(a, n.nick, 90.0), ui.Style { font: font(12.0, FACE_SEMI), ..pill(k) }) }
+                    }
+                    v.col("buffers", ui.Box { gap: 2.0 }) { mut v =>
+                        for b in a.session.buffers {
+                            if b.info.network != n.id || b.info.kind == 1 { continue }
+                            let query = b.info.kind == 4
+                            let call = b.mention || (query && b.unread > 0)
+                            v.row("b${b.info.id}", ui.Box { align: .Center, gap: 8.0, style: if b.info.id == a.current { picked } else if call { hot } else { idle } }) { mut v =>
+                                v.on_click(.Open(b.info.id))
+                                v.row("mark", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(k.prefix)), radius: 12.0 }) }) { mut v =>
+                                    v.text("c", if query { "@" } else { "#" }, v.style(ink(k.accent, 13.0, FACE_TEXT)))
+                                }
+                                let room = side - 112.0 - (if b.unread > 99 { 48.0 } else if b.unread > 9 { 40.0 } else if b.unread > 0 { 32.0 } else { 0.0 }) - (if b.mention { 36.0 } else { 0.0 }) - (if query && b.unread > 0 { 42.0 } else { 0.0 })
+                                v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                                    v.text("name", fit(a, b.info.name, room), name)
+                                    let topic = quasselglow.plain(b.topic)
+                                    if !query && !topic.is_empty() { v.text("topic", fit(a, topic, room * 1.16), soft) }
+                                }
+                                if query && b.unread > 0 { badge(mut v, "pm", "PM", k.rust, 0xFFFFFF, k.rust) }
+                                if b.mention { badge(mut v, "at", "@", k.sky, k.accent, k.accent) }
+                                if b.unread > 0 { badge(mut v, "count", if b.unread > 99 { "99+" } else { "${b.unread}" }, k.sand, k.ink, k.hot_edge) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let at = a.log.list.shown()
+    let base = ui.Font { line_height: LINE_PT, trim_line_height: false, ..font(FONT_PT, FACE_TEXT) }
+    let body = v.style(ui.Style { color: .Some(rgb(k.ink)), font: base, skip_text_measure: true })
+    let soft = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), font: base, skip_text_measure: true })
+    let faint = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), font: base, skip_text_measure: true, opacity: 0.78 })
+    let link = v.style(link_style(k))
+    let shape = ui.Style { radius: 14.0, border_w: 1.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 11.0, bottom: 10.0 } }
+    let plain = v.style(ui.Style { bg: .Some(rgb(k.panel)), border: .Some(rgb(k.row_edge)), ..shape })
+    let mine = v.style(ui.Style { bg: .Some(rgb(k.self_bg)), border: .Some(rgb(k.self_edge)), ..shape })
+    let hot = v.style(ui.Style { bg: .Some(rgb(k.hot_bg)), border: .Some(rgb(k.hot_edge)), ..shape })
+    let status = v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.row_edge)), ..shape })
+    v.list("log", ui.Box { h: .Fixed(a.log.view) }, at) { mut v =>
+        for r in at.first..at.end {
+            let row = a.log.rows.get_view(r) ?? return
+            v.col_ix(r, ui.Box { h: .Fixed(row.height()), pad: ui.Insets { left: 18.0, right: 18.0, top: CARD_GAP, bottom: 0.0 } }) { mut v =>
+                let words = if row.tone == .Status { faint } else { body }
+                let look = match row.tone { .Plain => plain, .Mine => mine, .Hot => hot, .Status => status }
+                v.row("card", ui.Box { h: .Fixed(row.height() - CARD_GAP), gap: COL_GAP, style: look }) { mut v =>
+                    v.text_box("t", row.time, .Fixed(TIME_W), .Fixed(LINE_PT), if row.tone == .Status { faint } else { soft })
+                    if !row.nick.is_empty() {
+                        let who = v.style(ui.Style { color: .Some(rgb(quasselglow.nick_color(row.key, k.dark))), font: ui.Font { face: FACE_BOLD, ..base }, skip_text_measure: true })
+                        v.text_box("n", row.nick, .Fixed(row.nick_w), .Fixed(LINE_PT), who)
+                    }
+                    v.col("m", ui.Box {}) { mut v =>
+                        for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, mut v, "l", row.lines[i].text, row.lines[i].marks, row.links, words, link) } }
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dy, precise, .. } => .Send(.Wheel(if precise { dy } else { dy * 2.5 }))
+            _ => .Pass
+        }
+    }
+}
+
+/// One line of text whose marked parts open an address.
+priv fn linked(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>, key: str, text: str, marks: Vec<quasselglow.Mark>, urls: Vec<str>, plain: ui.StyleId, link: ui.StyleId) {
+    if marks.is_empty() { v.text_box(key, text, .Fill, .Fixed(LINE_PT), plain); return }
+    v.row(key, ui.Box { h: .Fixed(LINE_PT) }) { mut v =>
+        let at: u64 = 0
+        for i in 0..marks.len() {
+            let m = marks[i]
+            if m.from > at { v.text_box("t${i}", text[at..m.from], .Fixed(a.widths.text(text[at..m.from], false)), .Fixed(LINE_PT), plain) }
+            v.text_box("l${i}", text[m.from..m.to], .Fixed(a.widths.text(text[m.from..m.to], false)), .Fixed(LINE_PT), link)
+            v.on_click(.Follow(urls[m.link].clone()))
+            at = m.to
+        }
+        if at < text.len() { v.text_box("rest", text[at..text.len()], .Fill, .Fixed(LINE_PT), plain) }
+    }
+}
+
+priv fn link_style(k: quasselglow.Look) -> ui.Style {
+    ui.Style { color: .Some(rgb(k.accent)), hover_color: .Some(ui.Color.mix_srgb(rgb(k.accent), rgb(k.ink), 0.35)), font: ui.Font { line_height: LINE_PT, trim_line_height: false, ..font(FONT_PT, FACE_TEXT) }, skip_text_measure: true }
+}
+
+priv fn head(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, title: str, pt: f32, below: str, found: quasselglow.Found, button: str) {
+    v.row("head", ui.Box { h: .Fixed(HEAD_H - 1.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", title, v.style(ink(k.ink, pt, FACE_BOLD)))
+            let soft = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), hover_color: .None, ..link_style(k) })
+            let link = v.style(link_style(k))
+            linked(a, mut v, "below", below, found.marks, found.urls, soft, link)
+        }
+        if !button.is_empty() { v.button_styled("users", button, v.style(pill(k)), .Users) }
+    }
+    v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(k.edge)) }) })
+}
+
+priv fn draw_chat(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    v.col("chat", ui.Box { h: .Fill, style: v.style(card(k, 1.0, 1.0)) }) { mut v =>
+        let button = if a.show_users { "" } else { "Users" }
+        let .Some(ix) = a.current_ix() else {
+            head(a, k, mut v, "No buffer selected", 22.0, "Select a channel or query", quasselglow.Found {}, button)
+            return
+        }
+        let room = a.card_w() - (if a.show_users { 0.0 } else { 90.0 })
+        let whole = quasselglow.plain(a.session.buffers[ix].topic)
+        let topic = fit(a, whole, room)
+        let found = quasselglow.find_links(whole)
+        // A link cut short by the ellipsis still opens the whole address.
+        found.marks = quasselglow.clip_marks(found.marks, 0, if topic == whole { whole.len() } else { topic.len() - 3 })
+        head(a, k, mut v, fit(a, a.session.buffers[ix].info.name, room * 0.6), 22.0, topic, found, button)
+        draw_log(a, k, mut v)
+    }
+}
+
+priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    v.col("people", ui.Box { w: .Fixed(a.users_w()), h: .Fill, style: v.style(ui.Style { radius: 22.0, ..card(k, 1.0, 1.0) }) }) { mut v =>
+        let .Some(ix) = a.current_ix() else { head(a, k, mut v, "Users", 18.0, "None selected", quasselglow.Found {}, "Hide"); return }
+        let n = a.session.buffers[ix].users.len()
+        head(a, k, mut v, "Users", 18.0, if a.session.buffers[ix].info.kind != 2 { "Only in channels" } else if n == 0 { "No users loaded" } else { "${n} users" }, quasselglow.Found {}, "Hide")
+        let at = a.people.shown()
+        let shape = v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 14.0, pad: ui.Insets.xy(12.0, 0.0) })
+        let mark_ink = v.style(ink(k.accent, 14.0, FACE_BOLD))
+        v.list("list", ui.Box { h: .Fixed(a.people_h()) }, at) { mut v =>
+            for i in at.first..at.end {
+                if i >= n { break }
+                let nick = a.session.buffers[ix].users[i].nick.clone()
+                let mark = match quasselglow.session.rank(a.session.buffers[ix].users[i].modes) { 0 => "~", 1 => "&", 2 => "@", 3 => "%", 4 => "+", _ => "" }
+                v.col_ix(i, ui.Box { h: .Fixed(USER_H), pad: ui.Insets { left: 17.0, right: 17.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+                    v.row("card", ui.Box { h: .Fixed(USER_H - 10.0), align: .Center, gap: 10.0, style: shape }) { mut v =>
+                        v.text_box("mark", mark, .Fixed(18.0), .Hug, mark_ink)
+                        v.text("nick", fit(a, nick, a.users_w() - 92.0), v.style(ink(quasselglow.nick_color(quasselglow.nick_key(nick), k.dark), 14.0, FACE_SEMI)))
+                    }
+                }
+            }
+        }
+        v.on_input { move e =>
+            match e.kind {
+                .Wheel { dy, precise, .. } => .Send(.People(if precise { dy } else { dy * 2.5 }))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let ready = a.session.phase == .Ready && a.current_ix() is .Some(_)
+    let place = if a.current_ix() is .Some(ix) { a.session.buffers[ix].info.name.clone() } else { "No buffer" }
+    v.row("composer", ui.Box { h: .Fixed(COMPOSER_H), align: .Center, gap: GAP, style: v.style(card(k, 16.0, 0.0)) }) { mut v =>
+        v.row("place", ui.Box { w: .Fixed(180.0), h: .Fixed(44.0), align: .Center, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), radius: 14.0, ..card(k, 12.0, 0.0) }) }) { mut v =>
+            v.text("name", fit(a, place, 150.0), v.style(ink(k.ink_soft, 14.0, FACE_SEMI)))
+        }
+        v.text_field("draft", "/join #channel, or just type", a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        let send = if ready { ui.Style { text_align: .Some(.Center), ..solid(k.rust) } } else { ui.Style { text_align: .Some(.Center), color: .Some(rgb(k.ink_soft)), hover_bg: .Some(rgb(k.edge)), ..solid(k.edge) } }
+        v.button_box("send", "Send", .Fixed(112.0), .Fixed(38.0), v.style(send), .Submit)
+    }
+}
+
+/// A panel over the window, `left` or `right` aligned under the top cards; a click outside closes it.
+priv fn drawer(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, width: f32, title: str, below: str, body: |mut ui.View<quasselglow.Msg>| -> ()) {
+    v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x0F172A, if k.dark { 0.45 } else { 0.18 })) }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: EDGE + TOP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(width), gap: 14.0, style: v.style(ui.Style { overlay: true, radius: 22.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, clip_children: false, ..card(k, 18.0, 18.0) }) }) { mut v =>
+                v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("title", title, v.style(ink(k.ink, 18.0, FACE_SEMI)))
+                        v.text("below", below, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
+                    }
+                    v.button_styled("close", "Close", v.style(pill(k)), .Dismiss)
+                }
+                body(mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_settings(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    drawer(k, mut v, EDGE, 420.0, "Settings", if a.dark { "Glow / Dark" } else { "Glow / Light" }) { mut v =>
+        v.row("mode", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text_box("name", "Theme", .Fill, .Hug, v.style(ink(k.ink_soft, 14.0, FACE_TEXT)))
+            let off = ui.Style { text_align: .Some(.Center), bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), color: .Some(rgb(k.ink)), hover_bg: .Some(rgb(k.prefix)), ..pill(k) }
+            let on = ui.Style { text_align: .Some(.Center), ..pill(k) }
+            v.button_box("light", "Light", .Fixed(110.0), .Fixed(36.0), v.style(if a.dark { off } else { on }), .Dark(false))
+            v.describe_radio(!a.dark)
+            v.button_box("dark", "Dark", .Fixed(110.0), .Fixed(36.0), v.style(if a.dark { on } else { off }), .Dark(true))
+            v.describe_radio(a.dark)
+        }
+    }
+}
+
+priv fn draw_editor(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    drawer(k, mut v, a.w - EDGE - 500.0, 500.0, "Edit connection", "Update host, username and security settings") { mut v =>
+        v.row("where", ui.Box { gap: 10.0 }) { mut v =>
+            v.text_field("host", "Host", a.host, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.host.value.is_empty())) }, { move c => .Host(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Connect)
+            v.text_field("port", "Port", a.port, ui.FieldSpec { w: .Fixed(96.0), h: .Fixed(36.0), style: v.style(input(k, a.port.value.is_empty())) }, { move c => .Port(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Connect)
+        }
+        v.row("who", ui.Box { gap: 10.0 }) { mut v =>
+            v.text_field("user", "Username", a.user, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.user.value.is_empty())) }, { move c => .User(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Connect)
+            draw_secret(a, k, mut v)
+        }
+        v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+            choice(k, mut v, "remember", "Remember login", a.remember, .Remember)
+            choice(k, mut v, "start", "Connect on startup", a.on_start, .OnStart)
+            choice(k, mut v, "again", "Reconnect automatically", a.again, .Again)
+            choice(k, mut v, "trust", "Allow insecure TLS (self-signed certificate)", a.trust, .Trust)
+        }
+        if !a.warning.is_empty() { v.text("warning", fit(a, a.warning, 460.0), v.style(ink(k.rust, 14.0, FACE_TEXT))) }
+        if !a.notice.is_empty() && a.link == 0 { v.text("notice", a.notice, v.style(ink(k.rust, 14.0, FACE_TEXT))) }
+        v.button_styled("go", "Connect", v.style(solid(k.accent)), .Connect)
+    }
+}
+
+priv fn choice(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, label: str, on: bool, move msg: quasselglow.Msg) {
+    v.row(key, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(rgb(if on { k.accent } else { k.panel })), border: .Some(rgb(if on { k.accent } else { k.ink_soft })), border_w: 1.0, radius: 4.0 }) }) { mut v =>
+            if on { v.text("tick", "✓", v.style(ink(0xFFFFFF, 13.0, FACE_BOLD))) }
+        }
+        v.text("label", label, v.style(ink(k.ink, 14.0, FACE_TEXT)))
+    }
+    v.on_click(move msg)
+    v.describe_switch(on)
+}
+
+priv fn draw_secret(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let dots = ""
+    for _c in a.secret.chars() { dots.push("•") }
+    if a.secret_focused { dots.push("|") }
+    let empty = dots.is_empty()
+    v.row("pass", ui.Box { h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { border: .Some(rgb(if a.secret_focused { k.accent } else { k.edge })), ..input(k, false) }) }) { mut v =>
+        v.text("dots", if empty { "Password" } else { dots }, v.style(ink(if empty { k.ink_soft } else { k.ink }, 14.0, FACE_TEXT)))
+    }
+    v.on_input { move e =>
+        match move e.kind {
+            .Text { text } => .Send(.SecretText(move text))
+            .Key { key, .. } => match key {
+                .Backspace => .Send(.SecretErase)
+                .Space => .Send(.SecretText(" "))
+                .Enter => .Send(.Connect)
+                _ => .Pass
+            }
+            .Down { .. } => .Take
+            .Focus => .Send(.SecretFocus(true))
+            .Blur => .Send(.SecretFocus(false))
+            _ => .Pass
+        }
+    }
+}
+
+pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
+    let k = quasselglow.look(a.dark)
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
+        v.col("window", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets.all(EDGE) }) { mut v =>
+            draw_top(a, k, mut v)
+            v.row("body", ui.Box { h: .Fixed(a.body_h()), gap: GAP }) { mut v =>
+                draw_networks(a, k, mut v)
+                draw_chat(a, k, mut v)
+                if a.show_users { draw_users(a, k, mut v) }
+            }
+            draw_composer(a, k, mut v)
+        }
+        if a.settings_open { draw_settings(a, k, mut v) }
+        if a.edit_open { draw_editor(a, k, mut v) }
+    }
+    v.key(.PageUp, ui.Mods {}, .Page(-1.0))
+    v.key(.PageDown, ui.Mods {}, .Page(1.0))
+    v.key(.End, ui.Mods { cmd: true }, .End)
+}

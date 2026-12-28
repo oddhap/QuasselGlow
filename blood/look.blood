@@ -1,0 +1,72 @@
+/// The Glow palette, light and dark, with the same values as the C# app's theme catalogue.
+namespace quasselglow
+
+@derive(Copy)
+pub struct Look {
+    pub dark: bool
+    pub shell: u32
+    pub panel: u32
+    pub panel_muted: u32
+    pub edge: u32
+    pub ink: u32
+    pub ink_soft: u32
+    pub rust: u32
+    pub accent: u32
+    pub sky: u32
+    pub sand: u32
+    pub row_edge: u32
+    pub self_bg: u32
+    pub self_edge: u32
+    pub hot_bg: u32
+    pub hot_edge: u32
+    pub prefix: u32
+}
+
+pub const LIGHT: quasselglow.Look = quasselglow.Look {
+    dark: false, shell: 0xE9ECEF, panel: 0xFFFFFF, panel_muted: 0xF4F6F8, edge: 0xD5DAE0, ink: 0x1B2430, ink_soft: 0x5D6B7A
+    rust: 0xC0402C, accent: 0x2F6FD0, sky: 0xDFE9F5, sand: 0xFFF2CF, row_edge: 0xE6EAEF, self_bg: 0xF2F7FF, self_edge: 0xB9CFEA
+    hot_bg: 0xFFF2CF, hot_edge: 0xE6C164, prefix: 0xEEF1F4
+}
+
+pub const DARK: quasselglow.Look = quasselglow.Look {
+    dark: true, shell: 0x0B0F14, panel: 0x0F141A, panel_muted: 0x12171E, edge: 0x262D36, ink: 0xE8EDF2, ink_soft: 0x9AA8B6
+    rust: 0xFF7A63, accent: 0x4D94FF, sky: 0x1E3A5F, sand: 0x3A2F12, row_edge: 0x1E252E, self_bg: 0x12212F, self_edge: 0x2E5F8F
+    hot_bg: 0x3A2F12, hot_edge: 0x8A6D22, prefix: 0x1A222B
+}
+
+pub fn look(dark: bool) -> quasselglow.Look { if dark { quasselglow.DARK } else { quasselglow.LIGHT } }
+
+/// A number that stands for a nick, whatever its case.
+pub fn nick_key(nick: str) -> u32 {
+    let h: u32 = 2166136261
+    for b in std.bytes.of_str(nick.lower()) { h = (h ^ b.to_u32()).wrapping_mul(16777619) }
+    h = (h ^ (h >> 16)).wrapping_mul(0x7FEB352D)
+    h = (h ^ (h >> 15)).wrapping_mul(0x846CA68B)
+    h ^ (h >> 16)
+}
+
+/// The nick's pastel: any hue, muted, and dark or light enough to read on the theme.
+pub fn nick_color(key: u32, dark: bool) -> u32 {
+    let hue = (key & 0xFFFF).to_f32() * (6.0 / 65536.0)
+    let sat = 0.30 + ((key >> 16) & 0xFF).to_f32() * (0.20 / 255.0)
+    let light = (if dark { 0.75 } else { 0.50 }) + ((key >> 24) & 0xFF).to_f32() * (0.10 / 255.0)
+    let spread = if light > 0.5 { 2.0 - 2.0 * light } else { 2.0 * light }
+    let chroma = spread * sat
+    let base = light - chroma / 2.0
+    let sector = hue.to_u32()
+    let part = hue - sector.to_f32()
+    let mid = if sector % 2 == 0 { part } else { 1.0 - part }
+    let hi = channel(base + chroma)
+    let mi = channel(base + chroma * mid)
+    let lo = channel(base)
+    match sector {
+        0 => (hi << 16) | (mi << 8) | lo
+        1 => (mi << 16) | (hi << 8) | lo
+        2 => (lo << 16) | (hi << 8) | mi
+        3 => (lo << 16) | (mi << 8) | hi
+        4 => (mi << 16) | (lo << 8) | hi
+        _ => (hi << 16) | (lo << 8) | mi
+    }
+}
+
+priv fn channel(x: f32) -> u32 { (x * 255.0 + 0.5).to_u32() }

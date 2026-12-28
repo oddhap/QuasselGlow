@@ -1,0 +1,32 @@
+/// Connects to `tools/mock_core.py` without a window: `link_check PORT PASSWORD TRUST`.
+namespace quasselglow.link_check
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, quasselglow.Link, quasselglow.Desk, std.os.Libc } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        let a = quasselglow.App.new("127.0.0.1", args[0], "test", 0)
+        a.secret = args[1].clone()
+        a.trust = args[2] == "1"
+        a.connect()
+        let said = false
+        for _i in 0..300 {
+            a.pump("2026-01-01")
+            if a.link == 0 { break }
+            if a.current != 0 && a.log.rows.len() == 40 && !said {
+                said = true
+                a.session.say(0, "hei")
+                let _ = a.session.heartbeat(1_760_000_000_000)
+                let _ = a.flush()
+            }
+            if a.log.rows.len() == 41 && a.session.missed_heartbeats == 0 { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        let n = a.log.rows.len()
+        let users = if a.session.buffers.len() > 0 { std.text.join([u.nick.clone() for u in a.session.buffers[0].users], ",") } else { "" }
+        let last = if n > 1 { a.log.rows[n - 2].lines[0].text.clone() } else { "" }
+        std.sys.Stdio.write_out("rows=${n} users=${users} last=${last} notice=${a.notice}\n") ?? ()
+        a.drop_link()
+        0
+    }
+}

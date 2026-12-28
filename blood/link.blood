@@ -1,0 +1,13 @@
+/// The encrypted socket to a core; see `native/qg_link.c`.
+namespace quasselglow
+
+pub extern service Link {
+    /// Starts connecting. 0 when `host` is not a usable name.
+    fn open(host: [u8], port: u16, trust: u32) -> u64 = "qg_link_open";
+    fn state(link: u64) -> u32 = "qg_link_state";
+    fn fd(link: u64) -> i32 = "qg_link_fd";
+    fn error(link: u64, mut out: [u8]) -> u64 = "qg_link_error";
+    fn read(link: u64, mut out: [u8]) -> i64 = "qg_link_read";
+    fn write(link: u64, data: [u8]) -> i64 = "qg_link_write";
+    fn close(link: u64) = "qg_link_close";
+}
