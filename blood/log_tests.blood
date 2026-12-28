@@ -37,3 +37,49 @@ test "nick colours ignore case and suit the theme" {
     assert k == quasselglow.nick_key("ola")
     assert quasselglow.nick_color(k, true) != quasselglow.nick_color(k, false)
 }
+
+/// The painted parts of a text, as `text:what` with b, i, u, s, m and r for the styles.
+priv fn looks(s: str) -> str {
+    let (text, runs) = quasselglow.styled(s)
+    let out = "${text}"
+    for r in runs {
+        let p = r.paint
+        out.push(" [${text[r.from..r.to]}:")
+        for (on, c) in [(p.bold, "b"), (p.italic, "i"), (p.under, "u"), (p.strike, "s"), (p.mono, "m"), (p.reverse, "r")] { if on { out.push(c) } }
+        out.push("]")
+    }
+    out
+}
+
+test "each style is switched on and off by itself, and all at once" {
+    assert looks("vanlig") == "vanlig"
+    assert looks("\u{2}a\u{1D}b\u{2}c\u{1F}d\u{1E}e\u{11}f\u{16}g\u{F}h") == "abcdefgh [a:b] [b:bi] [c:i] [d:iu] [e:ius] [f:iusm] [g:iusmr]"
+}
+
+test "colours in messages follow the C# app" {
+    let (text, runs) = quasselglow.styled("\u{3}04,02red\u{3}76pastel\u{4}ABCDEF,123456hex\u{3}99,99normal")
+    assert text == "redpastelhexnormal" && runs.len() == 3
+    let got = [(r.paint.fg, r.paint.bg) for r in runs]
+    assert got == [(0xFF0000u32, 0x00007Fu32), (0xFF9C9Cu32, 0x00007Fu32), (0xABCDEFu32, 0x123456u32)]
+    for (code, want) in [("\u{3},hello", ",hello"), ("\u{3}04, hello", ", hello"), ("\u{4}ABCxyz", "ABCxyz"), ("\u{4}ABCDEF,12xyz", ",12xyz"), ("\u{3}04123", "123"), ("\u{4}ABC", "ABC"), ("a\u{3}04,", "a,")] {
+        let (t, _r) = quasselglow.styled(code)
+        assert t == want
+    }
+}
+
+test "formatting follows a message through an action, a link and a line break" {
+    let b = quasselglow.qt.BufferInfo { id: 1, network: 1, kind: 2, group: 0, name: "#a" }
+    let m = quasselglow.qt.Message { id: 1, time: 0, kind: 4, flags: 0, buffer: b, sender: "ola!o@x", text: "sier \u{2}hei blåbær\u{2} https://exa\u{3}4mple.org/en/lang/adresse\u{F} ja" }
+    let r = quasselglow.row_of(m, quasselglow.Widths.guess(), 330.0, 0)
+    assert r.links == ["https://example.org/en/lang/adresse"]
+    let bold = ""
+    let red = ""
+    for l in r.lines { for x in l.runs { if x.paint.bold { bold.push(l.text[x.from..x.to]) }; if x.paint.fg == 0xFF0000 { red.push(l.text[x.from..x.to]) } } }
+    assert r.lines.len() > 1 && bold.replace(" ", "") == "heiblåbær" && red == "mple.org/en/lang/adresse"
+}
+
+test "wide styles wrap earlier" {
+    let w = quasselglow.Widths.guess()
+    let (text, runs) = quasselglow.styled("\u{11}aaaaaaaaaaaaaaaaaaaa")
+    assert w.wrap(text, w.cell * 10.5, runs).len() == 2 && w.wrap(text, w.text(text, false) + 1.0).len() == 1
+}

@@ -233,6 +233,8 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
             let row = a.log.rows.get_view(r) ?? return
             v.col_ix(r, ui.Box { h: .Fixed(row.height()), pad: ui.Insets { left: 18.0, right: 18.0, top: CARD_GAP, bottom: 0.0 } }) { mut v =>
                 let words = if row.tone == .Status { faint } else { body }
+                let pen = if row.tone == .Status { k.ink_soft } else { k.ink }
+                let strength: f32 = if row.tone == .Status { 0.78 } else { 1.0 }
                 let look = match row.tone { .Plain => plain, .Mine => mine, .Hot => hot, .Status => status }
                 v.row("card", ui.Box { h: .Fixed(row.height() - CARD_GAP), gap: COL_GAP, style: look }) { mut v =>
                     v.text_box("t", row.time, .Fixed(TIME_W), .Fixed(LINE_PT), if row.tone == .Status { faint } else { soft })
@@ -241,7 +243,7 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
                         v.text_box("n", row.nick, .Fixed(row.nick_w), .Fixed(LINE_PT), who)
                     }
                     v.col("m", ui.Box {}) { mut v =>
-                        for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, mut v, "l", row.lines[i].text, row.lines[i].marks, row.links, words, link) } }
+                        for i in 0..row.lines.len() { v.col_ix(i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => linked(a, k, mut v, "l", row.lines[i].text, row.lines[i].marks, row.lines[i].runs, row.links, words, link, pen, strength) } }
                         for i in 0..row.hint.len() { v.col_ix(1000 + i, ui.Box { h: .Fixed(LINE_PT) }) { mut v => v.text_box("h", row.hint[i], .Fill, .Fixed(LINE_PT), soft) } }
                         if row.open {
                             v.row("answer", ui.Box { h: .Fixed(ANSWER_H), align: .End, gap: 8.0 }) { mut v =>
@@ -262,19 +264,47 @@ priv fn draw_log(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quassel
     }
 }
 
-/// One line of text whose marked parts open an address.
-priv fn linked(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>, key: str, text: str, marks: Vec<quasselglow.Mark>, urls: Vec<str>, plain: ui.StyleId, link: ui.StyleId) {
-    if marks.is_empty() { v.text_box(key, text, .Fill, .Fixed(LINE_PT), plain); return }
+/// One line of text whose marked parts open an address, and whose runs have a look of their own.
+/// `pen` is the colour of what no run colours, and `opacity` how strong a run's text is.
+priv fn linked(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, text: str, marks: Vec<quasselglow.Mark>, runs: Vec<quasselglow.Run>, urls: Vec<str>, plain: ui.StyleId, link: ui.StyleId, pen: u32, opacity: f32) {
+    if marks.is_empty() && runs.is_empty() { v.text_box(key, text, .Fill, .Fixed(LINE_PT), plain); return }
     v.row(key, ui.Box { h: .Fixed(LINE_PT) }) { mut v =>
         let at: u64 = 0
-        for i in 0..marks.len() {
-            let m = marks[i]
-            if m.from > at { v.text_box("t${i}", text[at..m.from], .Fixed(a.widths.text(text[at..m.from], false)), .Fixed(LINE_PT), plain) }
-            v.text_box("l${i}", text[m.from..m.to], .Fixed(a.widths.text(text[m.from..m.to], false)), .Fixed(LINE_PT), link)
-            v.on_click(.Follow(urls[m.link].clone()))
-            at = m.to
+        let m: u64 = 0
+        let r: u64 = 0
+        while at < text.len() {
+            while m < marks.len() && marks[m].to <= at { m += 1 }
+            while r < runs.len() && runs[r].to <= at { r += 1 }
+            // One piece ends wherever a link or a run begins or ends.
+            let end = text.len()
+            let on = m < marks.len() && marks[m].from <= at
+            if m < marks.len() { end = std.num.min(end, if on { marks[m].to } else { marks[m].from }) }
+            let painted = r < runs.len() && runs[r].from <= at
+            if r < runs.len() { end = std.num.min(end, if painted { runs[r].to } else { runs[r].from }) }
+            let part = text[at..end]
+            if painted {
+                let p = runs[r].paint
+                draw_painted(k, mut v, at, part, p, a.widths.painted_text(part, p), LINE_PT, if on { k.accent } else { pen }, opacity)
+            } else { v.row_ix(at, ui.Box { w: .Fixed(a.widths.text(part, false)), h: .Fixed(LINE_PT) }) { mut v => v.text_box("t", part, .Fill, .Fixed(LINE_PT), if on { link } else { plain }) } }
+            if on { v.on_click(.Follow(urls[marks[m].link].clone())) }
+            at = end
         }
-        if at < text.len() { v.text_box("rest", text[at..text.len()], .Fill, .Fixed(LINE_PT), plain) }
+    }
+}
+
+/// A piece of text the way `p` says, `w` wide, on its own background if it has one.
+priv fn draw_painted(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, i: u64, text: str, p: quasselglow.Paint, w: f32, h: f32, pen: u32, opacity: f32) {
+    let ink = if p.fg == NONE { pen } else { p.fg }
+    let (fg, bg) = if p.reverse { (if p.bg == NONE { k.panel } else { p.bg }, ink) } else { (ink, p.bg) }
+    let face = if p.mono { if p.bold && p.italic { FACE_MONO_BOLD_ITALIC } else if p.bold { FACE_MONO_BOLD } else if p.italic { FACE_MONO_ITALIC } else { FACE_MONO } }
+        else if p.bold && p.italic { FACE_BOLD_ITALIC } else if p.bold { FACE_BOLD } else if p.italic { FACE_ITALIC } else { FACE_TEXT }
+    let look = v.style(ui.Style { color: .Some(rgb(fg)), font: ui.Font { line_height: h, trim_line_height: false, ..font(FONT_PT, face) }, skip_text_measure: true, opacity })
+    let back = v.style(ui.Style { bg: .Some(if bg == NONE { ui.Color.clear() } else { rgb(bg) }) })
+    let stroke = v.style(ui.Style { bg: .Some(rgb(fg)), opacity })
+    v.stack_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(h), style: back }) { mut v =>
+        v.text_box("t", text, .Fixed(w), .Fixed(h), look)
+        if p.under { v.col("u", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 0.0, right: 0.0, top: h - 3.0, bottom: 0.0 } }) { mut v => v.rect("r", ui.Box { h: .Fixed(1.0), style: stroke }) } }
+        if p.strike { v.col("s", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 0.0, right: 0.0, top: h * 0.53, bottom: 0.0 } }) { mut v => v.rect("r", ui.Box { h: .Fixed(1.0), style: stroke }) } }
     }
 }
 
@@ -282,13 +312,13 @@ priv fn link_style(k: quasselglow.Look) -> ui.Style {
     ui.Style { color: .Some(rgb(k.accent)), hover_color: .Some(ui.Color.mix_srgb(rgb(k.accent), rgb(k.ink), 0.35)), font: ui.Font { line_height: LINE_PT, trim_line_height: false, ..font(FONT_PT, FACE_TEXT) }, skip_text_measure: true }
 }
 
-priv fn head(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, title: str, pt: f32, below: str, found: quasselglow.Found, button: str) {
+priv fn head(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, title: str, pt: f32, below: str, found: quasselglow.Found, button: str, runs: Vec<quasselglow.Run> = []) {
     v.row("head", ui.Box { h: .Fixed(HEAD_H - 1.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
             v.text("title", title, v.style(ink(k.ink, pt, FACE_BOLD)))
             let soft = v.style(ui.Style { color: .Some(rgb(k.ink_soft)), hover_color: .None, ..link_style(k) })
             let link = v.style(link_style(k))
-            linked(a, mut v, "below", below, found.marks, found.urls, soft, link)
+            linked(a, k, mut v, "below", below, found.marks, runs, found.urls, soft, link, k.ink_soft, 1.0)
         }
         if !button.is_empty() { v.button_styled("users", button, v.style(pill(k)), .Users) }
     }
@@ -303,12 +333,13 @@ priv fn draw_chat(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasse
             return
         }
         let room = a.card_w() - (if a.show_users { 0.0 } else { 45.0 + a.widths.text(button, true) })
-        let whole = quasselglow.plain(a.session.buffers[ix].topic)
+        let (whole, runs) = quasselglow.styled(a.session.buffers[ix].topic)
         let topic = fit(a, whole, room)
         let found = quasselglow.find_links(whole)
         // A link cut short by the ellipsis still opens the whole address.
-        found.marks = quasselglow.clip_marks(found.marks, 0, if topic == whole { whole.len() } else { topic.len() - 3 })
-        head(a, k, mut v, fit(a, a.session.buffers[ix].info.name, room * 0.6), 22.0, topic, found, button)
+        let end = if topic == whole { whole.len() } else { topic.len() - 3 }
+        found.marks = quasselglow.clip_marks(found.marks, 0, end)
+        head(a, k, mut v, fit(a, a.session.buffers[ix].info.name, room * 0.6), 22.0, topic, found, button, quasselglow.clip_runs(runs, 0, end))
         draw_log(a, k, mut v)
     }
 }
@@ -613,7 +644,11 @@ pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg
                 for r in shown.first..shown.end {
                     let row = t.rows.get_view(r) ?? return
                     v.row_ix(r, ui.Box { h: .Fixed(TALK_LINE) }) { mut v =>
-                        for i in 0..row.spans.len() { draw_span(k, mut v, i, row.spans[i], a.cell) }
+                        for i in 0..row.spans.len() {
+                            let n: f32 = 0.0
+                            for _c in row.spans[i].text.chars() { n += 1.0 }
+                            draw_painted(k, mut v, i, row.spans[i].text, quasselglow.Paint { mono: true, ..row.spans[i].paint }, n * a.cell, TALK_LINE, k.ink, 1.0)
+                        }
                     }
                 }
             }
@@ -632,15 +667,4 @@ pub fn App.draw_talk(a: quasselglow.App, id: u64, mut v: ui.View<quasselglow.Msg
             v.button_box("send", a.t(W_SEND), .Fixed(112.0), .Fixed(40.0), v.style(ui.Style { text_align: .Some(.Center), ..solid(if up { k.accent } else { k.ink_soft }) }), .TalkSend(id))
         }
     }
-}
-
-priv fn draw_span(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, i: u64, s: quasselglow.Span, cell: f32) {
-    let fg = if s.paint.fg == NONE { k.ink } else { s.paint.fg }
-    let bg = if s.paint.bg == NONE { k.panel } else { s.paint.bg }
-    let (pen, paper) = if s.paint.reverse { (bg, fg) } else { (fg, bg) }
-    let n: f32 = 0.0
-    for _c in s.text.chars() { n += 1.0 }
-    let look = v.style(ui.Style { color: .Some(rgb(pen)), font: ui.Font { line_height: TALK_LINE, trim_line_height: false, ..font(14.0, if s.paint.bold { FACE_MONO_BOLD } else { FACE_MONO }) }, skip_text_measure: true })
-    let back = v.style(ui.Style { bg: .Some(rgb(paper)) })
-    v.row_ix(i, ui.Box { w: .Fixed(n * cell), h: .Fixed(TALK_LINE), style: back }) { mut v => v.text_box("s", s.text, .Fixed(n * cell + 4.0), .Fixed(TALK_LINE), look) }
 }

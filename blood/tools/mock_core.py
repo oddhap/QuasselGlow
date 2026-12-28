@@ -2,7 +2,8 @@
 """A tiny stand-in for a Quassel core, for tests: TLS with a throwaway self-signed certificate,
 one network, two channels, 40 backlog messages. User "test", password "test". Prints its port.
 A message containing "drop" makes it hang up; "later mention", "later pm" and "later offer PORT"
-send a mention, a private message or a DCC CHAT offer a second later. Commands are printed. Options: --tls12, --port N, --password P, --mute (never answers)."""
+send a mention, a private message or a DCC CHAT offer a second later. Commands are printed. Options: --tls12, --port N, --password P, --mute (never answers),
+--format (the backlog ends in formatted messages)."""
 import re, socket, ssl, struct, subprocess, sys, tempfile, time
 
 PASSWORD = sys.argv[sys.argv.index("--password") + 1] if "--password" in sys.argv else "test"
@@ -21,8 +22,17 @@ info_raw = info(7, "#test")
 def message(i, text, flags=0, place=info_raw, sender="ola!o@h", kind=1):
     return user("Message", struct.pack(">q", i) + u32(1760000000 + i) + u32(kind) + bytes([flags]) + place + ba(sender) + ba(text))
 
+FORMAT = "--format" in sys.argv
+FORMATTED = [
+    "\2fet\2 \x1dkursiv\x1d \2\x1dbegge\x0f \x1funderstreket\x1f \x1estrøket\x1e \x11fast bredde\x11 \x16omvendt\x16 vanlig",
+    " ".join(f"\x03{n:02d}farge{n}\x03" for n in range(16)),
+    "\x0300,04hvit på rød\x03 \x0301,08svart på gul\x03 \x04ff8800hex\x04 \x0304rød \2og fet \x1fog understreket\x0f slutt",
+    "\2Fet lenke https://example.org/fet\2 og \x0303grønn https://example.org/gronn\x03 og https://exa\2mple.org/\2delt",
+    ("\2fet \x1dkursiv\x1d og\2 \x0312,15blå på grå\x03 \x11fast\x11 " * 9).strip(),
+    "\x11| a | b |\x11 \x11\2| fet |\x0f \x11\x1d| kursiv |\x0f \x11\2\x1d| begge |\x0f",
+]
 QUERY = info(9, "kari", 4)
-last = 40
+last = 200
 
 def reader(c):
     def exact(n):
@@ -54,12 +64,12 @@ def serve(raw, ctx):
         f = frame()
         kind = struct.unpack(">H", f[9:11])[0]
         if kind == 3 and b"IrcChannel" in f:
-            packed(4, B("IrcChannel"), B("1/#annen" if b"#annen" in f else "1/#test"), B("topic"), S("Regler: https://example.org/regler"), B("UserModes"), mp({"zoe": S(""), "ola": S("o"), "Kari": S("v")}))
+            packed(4, B("IrcChannel"), B("1/#annen" if b"#annen" in f else "1/#test"), B("topic"), S("Regler: \2les\2 \x0304https://example.org/regler\x03 \x1dtakk\x1d" if FORMAT else "Regler: https://example.org/regler"), B("UserModes"), mp({"zoe": S(""), "ola": S("o"), "Kari": S("v")}))
         elif kind == 3:
             packed(4, B("Network"), B("1"), B("networkName"), S("TestNet"), B("myNick"), S("meg"), B("isConnected"), boolean(1))
         elif kind == 1 and b"requestBacklog" in f:
             i32 = lambda n: v(2, u32(n))
-            packed(1, B("BacklogManager"), B(""), B("receiveBacklog"), user("BufferId", u32(7)), i32(-1), i32(-1), i32(500), i32(0), lst([message(i, f"melding {i} blåbær" + (" se https://example.org/en?a=1&b=2, ok" if i % 10 == 0 else "")) for i in range(40, 0, -1)]))
+            packed(1, B("BacklogManager"), B(""), B("receiveBacklog"), user("BufferId", u32(7)), i32(-1), i32(-1), i32(500), i32(0), lst([message(100 + i, x, 0, kind=4 if i == 5 else 1) for i, x in reversed(list(enumerate(FORMATTED))) if FORMAT] + [message(i, f"melding {i} blåbær" + (" se https://example.org/en?a=1&b=2, ok" if i % 10 == 0 else "")) for i in range(40, 0, -1)]))
         elif kind == 2:
             if "drop".encode("utf-16-be") in f: raise EOFError
             global last

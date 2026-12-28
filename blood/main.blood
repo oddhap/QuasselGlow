@@ -8,6 +8,10 @@ pub const FACE_BOLD: u8 = 18
 /// The system's fixed-width face.
 pub const FACE_MONO: u8 = 4
 pub const FACE_MONO_BOLD: u8 = 22
+pub const FACE_ITALIC: u8 = 23
+pub const FACE_BOLD_ITALIC: u8 = 24
+pub const FACE_MONO_ITALIC: u8 = 25
+pub const FACE_MONO_BOLD_ITALIC: u8 = 26
 /// For languages whose script Inter lacks: East Asian, Devanagari and Gurmukhi.
 pub const FACE_CJK: u8 = 19
 pub const FACE_DEVA: u8 = 20
@@ -742,6 +746,10 @@ pub fn main() -> u8 {
         r.font(FACE_SEMI, family(shown), 2)
         r.font(FACE_BOLD, family(shown), 3)
         r.font(FACE_MONO_BOLD, "DejaVu Sans Mono", 3)
+        r.font(FACE_ITALIC, "Inter-Italic", 0)
+        r.font(FACE_BOLD_ITALIC, "Inter-BoldItalic", 3)
+        r.font(FACE_MONO_ITALIC, "DejaVuSansMono-Oblique", 0)
+        r.font(FACE_MONO_BOLD_ITALIC, "DejaVuSansMono-BoldOblique", 3)
         let measured = false
         let scripts = false
         let saved = a.taste_rev
@@ -799,7 +807,7 @@ pub fn main() -> u8 {
             if !measured && r.window_handle(.Main) != 0 {
                 measured = true
                 a.widths = quasselglow.Widths.read(r.window_handle(.Main))
-                a.cell = ui.WindowHost.measure_text(r.window_handle(.Main), std.bytes.of_str("MMMMMMMMMM").view_of(), 14.0, FACE_MONO.to_u64(), "") / 10.0
+                a.cell = a.widths.cell
                 a.relayout()
                 r.invalidate(.Main)
                 r.wake_now()

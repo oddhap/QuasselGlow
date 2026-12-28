@@ -17,8 +17,8 @@ pub const ANSWER_H: f32 = 44.0
 @derive(Copy, Eq, Show)
 pub enum Tone { Plain, Mine, Hot, Status }
 
-/// One line of a message, with its share of the message's addresses.
-pub struct Line { pub text: str, pub marks: Vec<quasselglow.Mark> }
+/// One line of a message, with its share of the message's addresses and formatting.
+pub struct Line { pub text: str, pub marks: Vec<quasselglow.Mark>, pub runs: Vec<quasselglow.Run> }
 
 pub struct Row { pub time: str, pub nick: str, pub nick_w: f32, pub key: u32, pub tone: quasselglow.Tone, pub lines: Vec<quasselglow.Line>, pub links: Vec<str>
     /// The message, and for a DCC CHAT offer what accepting means and whether it can still be answered.
@@ -118,11 +118,12 @@ priv fn with_details(text: str, details: str) -> str { if details.trim().is_empt
 pub fn row_of(m: quasselglow.qt.Message, w: quasselglow.Widths, room: f32, zone: i64, hint: str = "", open: bool = false) -> quasselglow.Row {
     let nick = quasselglow.nick_of(m.sender)
     let host = if nick.len() < m.sender.len() { " (${m.sender[nick.len() + 1..m.sender.len()]})" } else { "" }
-    let text = quasselglow.plain(m.text)
+    let text = m.text.clone()
     let place = m.buffer.name.clone()
     let mine = m.flags & 1 != 0
     let offer = quasselglow.offer_in(m)
-    let body = if offer is .Some(o) { "DCC CHAT · ${o.endpoint()}" } else { match m.kind {
+    // The codes are read once the line is put together, so the places they point to are right.
+    let (body, runs) = quasselglow.styled(if offer is .Some(o) { "DCC CHAT · ${o.endpoint()}" } else { match m.kind {
         4 => "* ${nick} ${text}"
         8 => if mine { "You are now known as ${text}" } else { "${nick} is now known as ${text}" }
         16 => if nick.is_empty() { "User mode: ${text}" } else { "Mode ${text} by ${nick}" }
@@ -130,7 +131,7 @@ pub fn row_of(m: quasselglow.qt.Message, w: quasselglow.Widths, room: f32, zone:
         64 => with_details("${nick}${host} has left ${place}", text)
         128 => with_details("${nick}${host} has quit", text)
         _ => text.clone()
-    } }
+    } })
     let status = m.kind >= 8 || m.flags & 8 != 0
     let shown = if status { "" } else { nick.clone() }
     let nick_w = if shown.is_empty() { 0.0 } else { w.text(shown, true) + 2.0 }
@@ -139,8 +140,8 @@ pub fn row_of(m: quasselglow.qt.Message, w: quasselglow.Widths, room: f32, zone:
     let found = quasselglow.find_links(body)
     let lines: Vec<quasselglow.Line> = []
     let width = std.num.max(room - taken - 4.0, 60.0)
-    for c in w.wrap(body, width) {
-        lines.push(quasselglow.Line { text: body[c.from..c.to].clone(), marks: quasselglow.clip_marks(found.marks, c.from, c.to) })
+    for c in w.wrap(body, width, runs) {
+        lines.push(quasselglow.Line { text: body[c.from..c.to].clone(), marks: quasselglow.clip_marks(found.marks, c.from, c.to), runs: quasselglow.clip_runs(runs, c.from, c.to) })
     }
     let below: Vec<str> = []
     if offer is .Some(_) && !hint.is_empty() { for c in w.wrap(hint, width) { below.push(hint[c.from..c.to].clone()) } }
