@@ -1,8 +1,10 @@
 // Three desktop services: opening a web address in the user's browser, showing notifications,
-// and keeping the login password in the desktop keyring. libnotify and libsecret are loaded only
-// when they are used, so the app neither links to them nor needs them. Keyring calls can wait on an unlock prompt, so each
-// runs on its own thread and reports through an eventfd.
+// and keeping the login password in the desktop keyring. On Linux libnotify and libsecret are
+// loaded only when they are used, so the app neither links to them nor needs them; macOS's
+// versions are in qg_mac.m. Keyring calls can wait on an unlock prompt, so each runs on its own
+// thread.
 #define _GNU_SOURCE
+#define __STDC_WANT_LIB_EXT1__ 1
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -13,9 +15,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/eventfd.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "qg_wake.h"
+#ifdef __APPLE__
+#include "qg_mac.h"
+#define OPENER "/usr/bin/open"
+#define explicit_bzero(at, n) memset_s(at, n, 0, n)
+#else
+#define OPENER "xdg-open"
+enum { FIND = 1, KEEP = 2, FORGET = 3 };
+#endif
 
 extern char **environ;
 
@@ -36,9 +46,9 @@ uint32_t qg_desk_browse(const uint8_t *url, size_t len) {
     posix_spawn_file_actions_t files;
     if (posix_spawn_file_actions_init(&files) != 0) return 0;
     for (int fd = 0; fd < 3; fd++) posix_spawn_file_actions_addopen(&files, fd, "/dev/null", O_RDWR, 0);
-    char *argv[] = {"xdg-open", text, NULL};
+    char *argv[] = {OPENER, text, NULL};
     pid_t pid;
-    int rc = posix_spawnp(&pid, "xdg-open", &files, NULL, argv, environ);
+    int rc = posix_spawnp(&pid, OPENER, &files, NULL, argv, environ);
     posix_spawn_file_actions_destroy(&files);
     if (rc != 0) return 0;
     pthread_t t;
@@ -54,14 +64,17 @@ static struct {
     char title[256], body[1024];
 } note = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
-typedef struct List { void *data; struct List *next, *prev; } List;
-
 // Copies up to `cap - 1` bytes, never ending inside a character.
 static void copy_text(char *to, size_t cap, const uint8_t *from, size_t len) {
     if (len >= cap) for (len = cap - 1; len > 0 && (from[len] & 0xC0) == 0x80;) len--;
     memcpy(to, from, len);
     to[len] = 0;
 }
+
+#ifdef __APPLE__
+#define show_note qg_mac_note
+#else
+typedef struct List { void *data; struct List *next, *prev; } List;
 
 static void escape(char *to, size_t cap, const char *from) {
     size_t n = 0;
@@ -97,6 +110,7 @@ static void show_note(const char *title, const char *body) {
     else shown = make(title, body, NULL);
     if (shown) show(shown, NULL);
 }
+#endif
 
 static void *note_work(void *arg) {
     (void)arg;
@@ -125,16 +139,28 @@ void qg_desk_notify(const uint8_t *title, size_t title_len, const uint8_t *body,
     pthread_mutex_unlock(&note.lock);
 }
 
-enum { FIND = 1, KEEP = 2, FORGET = 3 };
 enum { BUSY = 0, DONE = 1, FAILED = 2 };
 
 typedef struct {
     atomic_int refs, state;
-    int ev;
+    int ev[2];
     uint32_t op;
     char account[512];
     char text[1024]; // the password, or after a failure the reason
 } Job;
+
+static void job_release(Job *j) {
+    if (atomic_fetch_sub(&j->refs, 1) != 1) return;
+    wake_close(j->ev);
+    explicit_bzero(j->text, sizeof j->text);
+    free(j);
+}
+
+#ifdef __APPLE__
+static int keyring(Job *j) { return qg_mac_keyring(j->op, j->account, j->text, sizeof j->text); }
+#else
+/// macOS only: here the environment says which language to use.
+uint64_t qg_desk_language(uint8_t *out, size_t cap) { (void)out; (void)cap; return 0; }
 
 // As in libsecret's secret-schema.h.
 typedef struct {
@@ -147,13 +173,6 @@ typedef struct {
 typedef struct { uint32_t domain; int code; char *message; } Error;
 
 static const Schema SCHEMA = {.name = "QuasselGlow.Core", .attributes = {{"account", 0}}};
-
-static void job_release(Job *j) {
-    if (atomic_fetch_sub(&j->refs, 1) != 1) return;
-    if (j->ev >= 0) close(j->ev);
-    explicit_bzero(j->text, sizeof j->text);
-    free(j);
-}
 
 static int keyring(Job *j) {
     void *lib = dlopen("libsecret-1.so.0", RTLD_NOW | RTLD_LOCAL);
@@ -183,12 +202,13 @@ static int keyring(Job *j) {
     return ok;
 }
 
+#endif
+
 static void *work(void *arg) {
     Job *j = arg;
     int ok = keyring(j);
     atomic_store(&j->state, ok ? DONE : FAILED);
-    uint64_t one = 1;
-    if (write(j->ev, &one, sizeof one) < 0) { /* the counter cannot be full */ }
+    wake_ring(j->ev);
     job_release(j);
     return NULL;
 }
@@ -201,10 +221,10 @@ uint64_t qg_desk_start(uint32_t op, const uint8_t *account, size_t account_len, 
     j->op = op;
     memcpy(j->account, account, account_len);
     if (secret_len) memcpy(j->text, secret, secret_len);
-    j->ev = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    int awake = wake_open(j->ev);
     atomic_init(&j->refs, 2);
     pthread_t t;
-    if (j->ev < 0 || pthread_create(&t, NULL, work, j) != 0) {
+    if (!awake || pthread_create(&t, NULL, work, j) != 0) {
         atomic_store(&j->refs, 1);
         job_release(j);
         return 0;
@@ -214,7 +234,7 @@ uint64_t qg_desk_start(uint32_t op, const uint8_t *account, size_t account_len, 
 }
 
 uint32_t qg_desk_state(uint64_t h) { return (uint32_t)atomic_load(&((Job *)(uintptr_t)h)->state); }
-int32_t qg_desk_fd(uint64_t h) { return ((Job *)(uintptr_t)h)->ev; }
+int32_t qg_desk_fd(uint64_t h) { return ((Job *)(uintptr_t)h)->ev[0]; }
 
 /// The password found, or the reason a job failed. Only once the job is over.
 uint64_t qg_desk_text(uint64_t h, uint8_t *out, size_t cap) {

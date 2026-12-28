@@ -11,6 +11,15 @@ Package {
     ]
     ffi: .Some { value: Ffi {
         symbols: ["qg_link_*", "qg_desk_*", "qg_emoji_*"]
+        // OpenSSL is linked in from vendor/openssl, which packaging/macos.sh fills.
+        macos: Link {
+            c_sources: ["native/qg_link.c", "native/qg_desk.c", "native/qg_mac.m"]
+            include_dirs: ["vendor/openssl/include"]
+            c_flags: ["-fobjc-arc", "-Wno-unused-command-line-argument"]
+            libs: ["ssl", "crypto"]
+            lib_dirs: ["vendor/openssl/lib"]
+            frameworks: ["Foundation", "Security", "CoreText", "CoreGraphics", "UserNotifications"]
+        }
         linux: Link {
             c_sources: ["native/qg_link.c", "native/qg_desk.c", "native/qg_emoji.c"]
             c_flags: ["-std=c11", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]

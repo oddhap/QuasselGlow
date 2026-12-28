@@ -19,17 +19,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include "qg_wake.h"
+#ifdef __APPLE__
+#include "qg_mac.h"
+#define MSG_NOSIGNAL 0 // SIGPIPE is ignored throughout; see `start`
+#endif
 
 enum { CONNECTING = 0, READY = 1, FAILED = 2 };
 enum { TIMEOUT_MS = 15000 };
 
 typedef struct {
     atomic_int refs, state, cancelled;
-    int sock, ev, trust, plain;
+    int sock, ev[2], trust, plain;
     uint16_t port;
     char host[256];
     char error[256];
@@ -42,7 +46,7 @@ static void link_release(Link *l) {
     if (l->ssl) SSL_free(l->ssl);
     if (l->ctx) SSL_CTX_free(l->ctx);
     if (l->sock >= 0) close(l->sock);
-    if (l->ev >= 0) close(l->ev);
+    wake_close(l->ev);
     free(l);
 }
 
@@ -72,8 +76,10 @@ static int dial(Link *l) {
     if (rc != 0) return fail(l, gai_strerror(rc));
     int last = ECONNREFUSED;
     for (struct addrinfo *a = list; a && l->sock < 0 && !atomic_load(&l->cancelled); a = a->ai_next) {
-        int s = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
+        int s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (s < 0) { last = errno; continue; }
+        fcntl(s, F_SETFD, FD_CLOEXEC);
+        fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
         int err = 0;
         if (connect(s, a->ai_addr, a->ai_addrlen) != 0) {
             err = errno;
@@ -115,13 +121,39 @@ static int probe(Link *l) {
     return 1;
 }
 
+#ifdef __APPLE__
+// The certificates to trust are the Keychain's, not a file of OpenSSL's.
+static int ask_system(X509_STORE_CTX *store, void *arg) {
+    Link *l = arg;
+    enum { MOST = 16 };
+    uint8_t *der[MOST];
+    size_t len[MOST], n = 0;
+    STACK_OF(X509) *rest = X509_STORE_CTX_get0_untrusted(store);
+    for (int i = -1; i < sk_X509_num(rest) && n < MOST; i++) {
+        X509 *one = i < 0 ? X509_STORE_CTX_get0_cert(store) : sk_X509_value(rest, i);
+        der[n] = NULL;
+        int size = one ? i2d_X509(one, &der[n]) : -1;
+        if (size > 0) len[n++] = (size_t)size;
+        else if (i < 0) break;
+    }
+    int ok = n > 0 && qg_mac_trusted((const uint8_t *const *)der, len, n, l->host);
+    for (size_t i = 0; i < n; i++) OPENSSL_free(der[i]);
+    X509_STORE_CTX_set_error(store, ok ? X509_V_OK : X509_V_ERR_CERT_UNTRUSTED);
+    return ok;
+}
+#endif
+
 static int secure(Link *l) {
     ERR_clear_error();
     if (!(l->ctx = SSL_CTX_new(TLS_client_method()))) return fail_ssl(l);
     SSL_CTX_set_min_proto_version(l->ctx, TLS1_2_VERSION);
     SSL_CTX_set_mode(l->ctx, SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER |
                                  SSL_MODE_RELEASE_BUFFERS);
+#ifdef __APPLE__
+    if (!l->trust) SSL_CTX_set_cert_verify_callback(l->ctx, ask_system, l);
+#else
     SSL_CTX_set_default_verify_paths(l->ctx);
+#endif
     SSL_CTX_set_verify(l->ctx, l->trust ? SSL_VERIFY_NONE : SSL_VERIFY_PEER, NULL);
     if (!(l->ssl = SSL_new(l->ctx))) return fail_ssl(l);
     struct in6_addr ip;
@@ -148,8 +180,7 @@ static void *run(void *arg) {
     int ok = dial(l) && (l->plain || (probe(l) && secure(l)));
     if (ok) fcntl(l->sock, F_SETFL, fcntl(l->sock, F_GETFL) | O_NONBLOCK);
     atomic_store(&l->state, ok ? READY : FAILED);
-    uint64_t one = 1;
-    if (write(l->ev, &one, sizeof one) < 0) { /* the counter cannot be full */ }
+    wake_ring(l->ev);
     link_release(l);
     return NULL;
 }
@@ -164,10 +195,10 @@ static uint64_t start(const uint8_t *host, size_t len, uint16_t port, int trust,
     l->trust = trust;
     l->plain = plain;
     l->sock = -1;
-    l->ev = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    int awake = wake_open(l->ev);
     atomic_init(&l->refs, 2);
     pthread_t t;
-    if (l->ev < 0 || pthread_create(&t, NULL, run, l) != 0) {
+    if (!awake || pthread_create(&t, NULL, run, l) != 0) {
         atomic_store(&l->refs, 1);
         link_release(l);
         return 0;
@@ -190,7 +221,7 @@ uint32_t qg_link_state(uint64_t h) { return (uint32_t)atomic_load(&((Link *)(uin
 /// The descriptor whose readability means there is something to do.
 int32_t qg_link_fd(uint64_t h) {
     Link *l = (Link *)(uintptr_t)h;
-    return atomic_load(&l->state) == READY ? l->sock : l->ev;
+    return atomic_load(&l->state) == READY ? l->sock : l->ev[0];
 }
 
 uint64_t qg_link_error(uint64_t h, uint8_t *out, size_t cap) {

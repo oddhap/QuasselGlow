@@ -6,7 +6,7 @@ pub const FACE_TEXT: u8 = 16
 pub const FACE_SEMI: u8 = 17
 pub const FACE_BOLD: u8 = 18
 /// The system's fixed-width face.
-pub const FACE_MONO: u8 = 4
+pub const FACE_MONO: u8 = 27
 pub const FACE_MONO_BOLD: u8 = 22
 pub const FACE_ITALIC: u8 = 23
 pub const FACE_BOLD_ITALIC: u8 = 24
@@ -827,16 +827,33 @@ priv fn load_taste() -> quasselglow.Taste needs { std.sys.Env, std.sys.Fs } {
 }
 
 /// The language the user chose, or else the system's.
-priv fn starting_language(t: quasselglow.Taste) -> u64 needs { std.sys.Env } {
+priv fn starting_language(t: quasselglow.Taste) -> u64 needs { std.sys.Env, quasselglow.Desk } {
     if !t.language.is_empty() { return quasselglow.language_of(t.language) }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { return quasselglow.language_of(v) }
     }
-    ENGLISH
+    let raw = Vec.filled<u8>(64, 0)
+    let n = quasselglow.Desk.language(mut raw)
+    let code = std.bytes.Bytes.new()
+    for i in 0..n { code.push_byte(raw[i]) }
+    if n > 0 { quasselglow.language_of(code.to_str() ?? "") } else { ENGLISH }
 }
+
+priv fn on_mac() -> bool { std.os.target_os() == 1 }
 
 /// A font that has the letters of `language`.
 priv fn family(language: u64) -> str {
+    if on_mac() {
+        return match quasselglow.language_code(language) {
+            "ja" => "Hiragino Sans"
+            "ko" => "Apple SD Gothic Neo"
+            "zh_CN" => "PingFang SC"
+            "hi" => "Kohinoor Devanagari"
+            "mr" => "Kohinoor Devanagari"
+            "pa" => "Gurmukhi Sangam MN"
+            _ => "Inter"
+        }
+    }
     match quasselglow.language_code(language) {
         "ja" => "Noto Sans CJK JP"
         "ko" => "Noto Sans CJK KR"
@@ -892,11 +909,13 @@ pub fn main() -> u8 {
         r.font(FACE_TEXT, family(shown), 0)
         r.font(FACE_SEMI, family(shown), 2)
         r.font(FACE_BOLD, family(shown), 3)
-        r.font(FACE_MONO_BOLD, "DejaVu Sans Mono", 3)
+        let mono = if on_mac() { "Menlo" } else { "DejaVu Sans Mono" }
+        r.font(FACE_MONO, mono, 0)
+        r.font(FACE_MONO_BOLD, mono, 3)
         r.font(FACE_ITALIC, "Inter-Italic", 0)
         r.font(FACE_BOLD_ITALIC, "Inter-BoldItalic", 3)
-        r.font(FACE_MONO_ITALIC, "DejaVuSansMono-Oblique", 0)
-        r.font(FACE_MONO_BOLD_ITALIC, "DejaVuSansMono-BoldOblique", 3)
+        r.font(FACE_MONO_ITALIC, if on_mac() { "Menlo-Italic" } else { "DejaVuSansMono-Oblique" }, 0)
+        r.font(FACE_MONO_BOLD_ITALIC, if on_mac() { "Menlo-BoldItalic" } else { "DejaVuSansMono-BoldOblique" }, 3)
         let measured = false
         let scripts = false
         let saved = a.taste_rev
@@ -937,9 +956,9 @@ pub fn main() -> u8 {
         }) {
             if a.settings_open && !scripts {
                 scripts = true
-                r.font(FACE_CJK, "Noto Sans CJK JP", 0)
-                r.font(FACE_DEVA, "Noto Sans Devanagari", 0)
-                r.font(FACE_GURU, "Noto Sans Gurmukhi", 0)
+                r.font(FACE_CJK, if on_mac() { "Hiragino Sans" } else { "Noto Sans CJK JP" }, 0)
+                r.font(FACE_DEVA, if on_mac() { "Kohinoor Devanagari" } else { "Noto Sans Devanagari" }, 0)
+                r.font(FACE_GURU, if on_mac() { "Gurmukhi Sangam MN" } else { "Noto Sans Gurmukhi" }, 0)
                 r.wake_now()
             }
             if a.language != shown {

@@ -1,0 +1,75 @@
+# Builds, tests and packs the Blood client in blood/. The packages are under the run's Artifacts.
+name: Blood client
+on:
+  push:
+    branches: ["blood-*"]
+    paths: ["blood/**", ".github/workflows/blood.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm }
+          - { name: macos-arm64, os: macos-15 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: System packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-19 libssl-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev dpkg-dev \
+            xvfb xdotool imagemagick mesa-vulkan-drivers fonts-inter fonts-dejavu fonts-noto-color-emoji
+          # For processors older than the compiler's usual choice too.
+          echo "BLOOD_CPU=generic" >> "$GITHUB_ENV"
+      - name: OpenSSL (macOS)
+        if: runner.os == 'macOS'
+        run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3; packaging/macos.sh vendor
+      - name: Blood compiler
+        run: |
+          packaging/toolchain.sh "$RUNNER_TEMP/tools" > "$RUNNER_TEMP/env"
+          cat "$RUNNER_TEMP/env" >> "$GITHUB_ENV"
+          sed -n 's/^BLOOD_HOME_DIR=//p' "$RUNNER_TEMP/env" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test
+      - run: mkdir -p build && blood build quasselglow.main -o build/quasselglow
+      - name: Pack
+        run: packaging/${{ runner.os == 'Linux' && 'linux' || 'macos' }}.sh pack
+      - name: Try the package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -qy ./dist/*.deb
+          xvfb-run -a -s "-screen 0 1280x820x24" python3 tools/smoke.py /usr/bin/quasselglow-blood build/shots
+      - name: Try the package (macOS)
+        if: runner.os == 'macOS'
+        run: python3 tools/smoke.py "$PWD/build/dmg/Quassel Glow.app/Contents/MacOS/quasselglow" build/shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.name }}
+          path: blood/build/shots
+          retention-days: 3
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quasselglow-blood-${{ matrix.name }}
+          path: blood/dist/*
+          retention-days: 14
+          if-no-files-found: error

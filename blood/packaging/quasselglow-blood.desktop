@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Quassel Glow (Blood)
+Comment=Quassel IRC client
+Exec=quasselglow-blood
+Icon=quasselglow-blood
+Terminal=false
+Categories=Network;IRCClient;Chat;
+Keywords=irc;quassel;chat;

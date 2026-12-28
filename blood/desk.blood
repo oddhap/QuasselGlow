@@ -17,4 +17,6 @@ pub extern service Desk {
     fn fd(job: u64) -> i32 = "qg_desk_fd";
     fn text(job: u64, mut out: [u8]) -> u64 = "qg_desk_text";
     fn close(job: u64) = "qg_desk_close";
+    /// The system's language where the environment does not say, as on macOS; its length, 0 for none.
+    fn language(mut out: [u8]) -> u64 = "qg_desk_language";
 }
