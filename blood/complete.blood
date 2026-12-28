@@ -1,0 +1,79 @@
+/// Tab in the message field: completes the nick at the cursor, and goes on to the next match when
+/// pressed again. Works as TryAutocompleteNick in the C# app.
+namespace quasselglow
+
+/// A completion under way: what stands before and after the nick, and the nicks to go through.
+pub struct NickTab {
+    pub buffer: i64
+    pub before: str
+    pub after: str
+    pub matches: Vec<str>
+    pub at: u64 = 0
+    /// The nick opens the message, and so gets a colon and a space after it.
+    pub opens: bool
+}
+
+pub fn NickTab.text(t: quasselglow.NickTab) -> str { "${t.before}${t.matches[t.at]}${if t.opens { ": " } else { "" }}${t.after}" }
+
+/// Where the cursor goes: after the nick and what was put behind it.
+pub fn NickTab.caret(t: quasselglow.NickTab) -> u64 { t.before.len() + t.matches[t.at].len() + (if t.opens { 2 } else { 0 }) }
+
+/// Starts a completion of the word the cursor is in; `None` when no nick begins with it.
+pub fn NickTab.find(buffer: i64, text: str, caret: u64, users: Vec<quasselglow.session.User>) -> Option<quasselglow.NickTab> {
+    let start: u64 = 0
+    let end = text.len()
+    // The first character that is not a space, and the first after the cursor's word that is not.
+    let first = text.len()
+    let rest = text.len()
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        if std.text.is_whitespace(d.c) {
+            if i < caret { start = i + d.len } else if end == text.len() { end = i }
+        } else {
+            if first == text.len() { first = i }
+            if end < text.len() && rest == text.len() { rest = i }
+        }
+        i += d.len
+    }
+    let stop = end
+    while stop > start && text.byte(stop - 1) == ':' { stop -= 1 }
+    if stop == start { return .None }
+    let typed = std.text.lower(text[start..stop])
+    let found: Vec<(str, str)> = []
+    for u in users {
+        let low = std.text.lower(u.nick)
+        if !low.starts_with(typed) { continue }
+        let known = false
+        for f in found { if f.0 == low { known = true } }
+        if !known { found.push((move low, u.nick.clone())) }
+    }
+    if found.is_empty() { return .None }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    let matches: Vec<str> = []
+    for f in found { matches.push(f.1.clone()) }
+    let opens = first >= start
+    .Some(quasselglow.NickTab { buffer, before: text[0..start].clone(), after: text[(if opens { rest } else { end })..text.len()].clone(), matches: move matches, opens })
+}
+
+/// What Tab would do now; `None` leaves the key to move the focus.
+pub fn App.next_nick(a: quasselglow.App) -> Option<quasselglow.NickTab> {
+    let ix = a.current_ix() ?? return .None
+    if a.session.buffers[ix].info.kind != 2 || a.draft.value.is_empty() { return .None }
+    let caret = a.draft.selection.caret
+    if a.nick_tab is .Some(t) && t.buffer == a.current && caret == t.caret() && a.draft.value == t.text() {
+        let next = t.clone()
+        next.at = (t.at + 1) % t.matches.len()
+        return .Some(move next)
+    }
+    quasselglow.NickTab.find(a.current, a.draft.value, caret, a.session.buffers[ix].users)
+}
+
+pub fn App.complete_nick(mut a: quasselglow.App) {
+    let t = a.next_nick() ?? return
+    // Put in as a paste, so that undo takes it back.
+    a.draft.select(0, a.draft.value.len())
+    let _ = a.draft.paste(t.text())
+    a.draft.select(t.caret(), t.caret())
+    a.nick_tab = .Some(move t)
+}

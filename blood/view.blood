@@ -521,6 +521,8 @@ priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
         v.stack("field", ui.Box { w: .Fixed(w), h: .Fixed(44.0) }) { mut v =>
             v.text_field("draft", a.t(W_JOIN_OR_TYPE), a.draft, ui.FieldSpec { h: .Fixed(44.0), style: v.style(input(k, a.draft.value.is_empty())) }, { move c => .Draft(move c) })
             v.on_key(.Enter, ui.Mods {}, .Submit)
+            // Without a nick to put in, Tab moves the focus as elsewhere.
+            if a.next_nick() is .Some(_) { v.on_key(.Tab, ui.Mods {}, .CompleteNick) }
             over_field(k, mut v, a.emoji, a.draft, w, 44.0, a.typing)
         }
         v.row("faces", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.zero(), ..pill(k) }) }) { mut v =>

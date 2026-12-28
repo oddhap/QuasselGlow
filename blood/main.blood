@@ -44,6 +44,7 @@ pub enum Msg {
     Port(ui.FieldChange)
     User(ui.FieldChange)
     Draft(ui.FieldChange)
+    CompleteNick
     SecretText(str)
     SecretErase
     SecretFocus(bool)
@@ -136,6 +137,8 @@ pub struct App {
     /// Something that went wrong beside the connection.
     pub warning: str = ""
     pub draft: ui.TextField
+    /// The completion Tab goes on with, until the message is edited.
+    pub nick_tab: Option<quasselglow.NickTab> = .None
     pub link: u64 = 0
     pub linked: bool = false
     pub notice: str = ""
@@ -259,6 +262,7 @@ pub fn App.show_group(mut a: quasselglow.App, i: u64) {
 
 priv fn App.put_face(mut a: quasselglow.App, i: u64, mut cmds: ui.Cmds<quasselglow.Msg>) {
     a.picking = false
+    a.nick_tab = .None
     let _ = a.draft.paste(quasselglow.face_in(i, a.taste.tone))
     cmds.focus(draft_id())
 }
@@ -643,7 +647,12 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .Host(c) => { let _ = a.host.apply_change(c) }
         .Port(c) => { let _ = a.port.apply_change(c) }
         .User(c) => { let _ = a.user.apply_change(c) }
-        .Draft(c) => { let _ = a.draft.apply_change(c) }
+        .Draft(c) => {
+            let before = a.draft.value.clone()
+            let _ = a.draft.apply_change(c)
+            if a.draft.value != before { a.nick_tab = .None }
+        }
+        .CompleteNick => a.complete_nick()
         .SecretText(t) => {
             if a.secret_whole { a.secret = "" }
             a.secret_whole = false
@@ -698,6 +707,7 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
             if a.session.phase == .Ready && a.current_ix() is .Some(ix) {
                 a.session.say(ix, a.draft.value)
                 a.draft = ui.TextField {}
+                a.nick_tab = .None
                 a.log.to_end()
                 let _ = a.flush()
             }

@@ -1,0 +1,97 @@
+namespace quasselglow
+
+/// The demo's channel, with `text` in the message field and the cursor at `caret`.
+priv fn typing(nicks: Vec<str>, text: str, caret: u64) -> quasselglow.App {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(1)
+    a.session.buffers[0].users.clear()
+    for n in nicks { a.session.buffers[0].users.push(quasselglow.session.User { nick: n.clone(), modes: "" }) }
+    a.draft.set(text)
+    a.draft.select(caret, caret)
+    a
+}
+
+priv fn tab(mut a: quasselglow.App, text: str, caret: u64) -> bool {
+    a.complete_nick()
+    a.draft.value == text && a.draft.selection.caret == caret && a.draft.selection.anchor == caret
+}
+
+test "a nick that opens the message gets a colon" {
+    let a = typing(["alice", "bob"], "bo", 2)
+    assert tab(mut a, "bob: ", 5)
+    let b = typing(["bob"], "  BO: hei", 4)
+    assert tab(mut b, "  bob: hei", 7)
+}
+
+test "a nick inside the message does not, wherever in the word the cursor is" {
+    let a = typing(["bob"], "hei bo", 6)
+    assert tab(mut a, "hei bob", 7)
+    let b = typing(["bob"], "hei bo der", 5)
+    assert tab(mut b, "hei bob der", 7)
+    let c = typing(["Ærlig"], "blåbær æ 🦊", 11)
+    assert tab(mut c, "blåbær Ærlig 🦊", 15)
+}
+
+test "Tab again goes through the matches in order and starts over" {
+    let a = typing(["bobby", "ben", "bob", "BEN"], "b", 1)
+    assert tab(mut a, "ben: ", 5)
+    assert tab(mut a, "bob: ", 5)
+    assert tab(mut a, "bobby: ", 7)
+    assert tab(mut a, "ben: ", 5)
+    let b = typing(["bobby", "ben", "bob"], "hei b der", 5)
+    assert tab(mut b, "hei ben der", 7)
+    assert tab(mut b, "hei bob der", 7)
+    assert tab(mut b, "hei bobby der", 9)
+}
+
+test "Tab is left alone without a match, a word or a channel" {
+    for (text, caret) in [("x", 1u64), ("", 0u64), ("hei ", 4u64), (":", 1u64)] {
+        let a = typing(["bob"], text, caret)
+        assert a.next_nick() is .None && tab(mut a, text, caret)
+    }
+    let q = typing(["kari"], "ka", 2)
+    q.current = 3
+    assert q.next_nick() is .None
+}
+
+test "a moved cursor or another channel starts a new completion" {
+    let a = typing(["ben", "bob"], "b", 1)
+    assert tab(mut a, "ben: ", 5)
+    a.draft.select(2, 2)
+    assert tab(mut a, "ben: ", 5) && a.nick_tab is .Some(t) && t.matches.len() == 1
+    let b = typing(["ben", "bob"], "b", 1)
+    assert tab(mut b, "ben: ", 5)
+    b.current = 2
+    assert b.next_nick() is .None
+}
+
+test "undo takes a completion back" {
+    let a = typing(["bob"], "bo", 2)
+    a.complete_nick()
+    let _ = a.draft.apply_change(ui.FieldChange { operation: .Undo, selection: a.draft.selection })
+    assert a.draft.value == "bo"
+}
+
+/// Presses Tab in the window, as the user would.
+priv fn press_tab(mut a: quasselglow.App, mut w: ui.Scene<quasselglow.Msg>, mut sh: ui.FakeShell) {
+    w.input_with(mut a, .Key { key: .Tab }, { s, mut v => s.draw(mut v) }, { mut s, move m, move c => if m is .CompleteNick { s.complete_nick() }; c })
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+}
+
+test "the Tab key completes in the message field, and moves on when there is no match" {
+    let a = typing(["ben", "bob"], "b", 1)
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    for _i in 0..100 { if w.focused() != draft_id() { press_tab(mut a, mut w, mut sh) } }
+    assert w.focused() == draft_id() && a.draft.value == "b"
+    for want in ["ben: ", "bob: "] {
+        press_tab(mut a, mut w, mut sh)
+        assert a.draft.value == want && w.focused() == draft_id()
+    }
+    a.draft.set("x")
+    w.invalidate()
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    press_tab(mut a, mut w, mut sh)
+    assert a.draft.value == "x" && w.focused() != draft_id()
+}
