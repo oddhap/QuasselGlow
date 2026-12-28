@@ -45,3 +45,9 @@ test "what is filled in is not itself filled in" {
     assert quasselglow.fill("{0} som {1}", "a{1}b", "c") == "a{1}b som c"
     assert quasselglow.fill("{1}: {0}", "a", "b") == "b: a"
 }
+
+test "the skin tone is remembered, and nonsense is not" {
+    let t = quasselglow.Taste { tone: 3 }
+    assert quasselglow.taste_of(t.to_text()).tone == 3
+    assert quasselglow.taste_of("skin_tone=x").tone == 0 && quasselglow.taste_of("skin_tone=9").tone == 5 && quasselglow.taste_of("mode=dark").tone == 0
+}

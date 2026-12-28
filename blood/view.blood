@@ -358,7 +358,9 @@ const FACES_H: f32 = 285.0
 /// The emoji picker, over the message field.
 priv fn draw_faces(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     let w = FACE_COLUMNS.to_f32() * FACE_CELL + 22.0
-    let h = FACES_H + FACE_CELL + 9.0 + 22.0
+    let h = FACES_H + FACE_CELL + 9.0 + 22.0 + 40.0
+    let searching = !a.query.value.trim().is_empty()
+    let name = if quasselglow.language_code(a.language) == "nb" { FACE_NAMES_NB } else { FACE_NAMES_EN }
     let plain = v.style(ink(k.ink, 20.0, FACE_TEXT))
     v.stack("faces", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
@@ -369,28 +371,41 @@ priv fn draw_faces(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quass
             v.col("box", ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 4.0, style: v.style(ui.Style { overlay: true, radius: 14.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, ..card(k, 11.0, 11.0) }) }) { mut v =>
                 let idle = v.style(ui.Style { radius: 8.0, hover_bg: .Some(rgb(k.prefix)) })
                 let here = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(k.sky)) })
+                v.row("tools", ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0 }) { mut v =>
+                    v.text_field("query", a.t(W_SEARCH), a.query, ui.FieldSpec { h: .Fixed(34.0), style: v.style(input(k, a.query.value.is_empty())) }, { move c => .Query(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .FaceFirst)
+                    v.row("tones", ui.Box { w: .Fixed(6.0 * 26.0), h: .Fixed(30.0) }) { mut v =>
+                        for i in 0..6 {
+                            v.row_ix(i, ui.Box { w: .Fixed(26.0), h: .Fixed(30.0), style: if i == a.taste.tone { here } else { idle } }) { mut v =>
+                                draw_emoji(a.emoji, mut v, 0, quasselglow.tone_face(i), 26.0, 30.0, 18.0, plain, NONE)
+                            }
+                            v.on_click(.Tone(i))
+                            v.describe_radio(i == a.taste.tone)
+                        }
+                    }
+                }
                 v.row("groups", ui.Box { h: .Fixed(FACE_CELL) }) { mut v =>
                     for i in 0..FACE_GROUPS {
-                        v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: if i == a.group { here } else { idle } }) { mut v =>
-                            draw_emoji(a.emoji, mut v, 0, FACES[FACE_STARTS[i]], FACE_CELL, FACE_CELL, 18.0, plain, NONE)
+                        v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: if i == a.group && !searching { here } else { idle } }) { mut v =>
+                            draw_emoji(a.emoji, mut v, 0, quasselglow.face_in(FACE_STARTS[i], a.taste.tone), FACE_CELL, FACE_CELL, 18.0, plain, NONE)
                         }
                         v.on_click(.FaceGroup(i))
-                        v.describe_radio(i == a.group)
+                        v.describe_radio(i == a.group && !searching)
                     }
                 }
                 v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(k.edge)) }) })
                 let shown = a.faces.shown()
-                let first = FACE_STARTS[a.group]
-                let last = FACE_STARTS[a.group + 1]
+                if a.found.is_empty() { v.text_box("none", a.t(W_NO_EMOJI_FOUND), .Fill, .Fixed(FACE_CELL), v.style(ui.Style { text_align: .Some(.Center), ..ink(k.ink_soft, 14.0, FACE_TEXT) })) }
                 v.list("rows", ui.Box { h: .Fixed(FACES_H) }, shown) { mut v =>
                     for r in shown.first..shown.end {
                         v.row_ix(r, ui.Box { h: .Fixed(FACE_CELL) }) { mut v =>
-                            for i in first + r * FACE_COLUMNS..std.num.min(first + (r + 1) * FACE_COLUMNS, last) {
-                                v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: idle }) { mut v =>
-                                    draw_emoji(a.emoji, mut v, 0, FACES[i], FACE_CELL, FACE_CELL, 24.0, plain, NONE)
+                            for n in r * FACE_COLUMNS..std.num.min((r + 1) * FACE_COLUMNS, a.found.len()) {
+                                let i = a.found[n]
+                                v.row_ix(i, ui.Box { w: .Fixed(FACE_CELL), h: .Fixed(FACE_CELL), style: if searching && n == 0 { here } else { idle } }) { mut v =>
+                                    draw_emoji(a.emoji, mut v, 0, quasselglow.face_in(i, a.taste.tone), FACE_CELL, FACE_CELL, 24.0, plain, NONE)
                                 }
                                 v.on_click(.Face(i))
-                                v.describe_click_label(FACES[i])
+                                v.describe_click_label(name[i][1..name[i].find(" |") ?? 1])
                             }
                         }
                     }

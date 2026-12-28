@@ -74,6 +74,10 @@ pub enum Msg {
     FaceGroup(u64)
     FaceWheel(f32)
     Face(u64)
+    /// The picker's search, its best answer, and the skin tone.
+    Query(ui.FieldChange)
+    FaceFirst
+    Tone(u64)
     Notify
     BufferMenu(i64, f32, f32)
     UserMenu(str, f32, f32)
@@ -167,6 +171,9 @@ pub struct App {
     /// The emoji picker, its group, and its rows.
     pub picking: bool = false
     pub group: u64 = 0
+    /// Its search, and the emoji it shows, by their place in `FACES`.
+    pub query: ui.TextField
+    pub found: Vec<u64> = []
     pub faces: ui.VList = ui.VList.from(0, 0, [], [], 0.0, 64.0)
     pub edit_open: bool = false
     pub zone: i64 = 0
@@ -180,7 +187,7 @@ priv fn field(text: str) -> ui.TextField {
 
 pub fn App.new(host: str, port: str, user: str, zone: i64) -> quasselglow.App {
     quasselglow.App {
-        host: field(host), port: field(port), user: field(user), draft: ui.TextField {}
+        host: field(host), port: field(port), user: field(user), draft: ui.TextField {}, query: ui.TextField {}
         session: quasselglow.session.Session.start("", "", ""), log: quasselglow.Log.empty(600.0, 500.0), zone
         widths: quasselglow.Widths.guess(), words: quasselglow.words_in(ENGLISH), people: ui.VList.from(16, 0, [], [], 500.0, 100.0), people_for: (0, 0)
     }
@@ -240,11 +247,24 @@ pub fn App.choose(mut a: quasselglow.App, i: u64) {
     a.taste_rev += 1
 }
 
+/// Shows a group in the picker, or what the search finds when there is one.
 pub fn App.show_group(mut a: quasselglow.App, i: u64) {
     a.group = i
-    let n = (FACE_STARTS[i + 1] - FACE_STARTS[i] + FACE_COLUMNS - 1) / FACE_COLUMNS
+    a.found.clear()
+    if a.query.value.trim().is_empty() { for f in FACE_STARTS[i]..FACE_STARTS[i + 1] { a.found.push(f) } }
+    else { a.found = quasselglow.search_faces(a.query.value, quasselglow.language_code(a.language) == "nb") }
+    let n = (a.found.len() + FACE_COLUMNS - 1) / FACE_COLUMNS
     a.faces = ui.VList.from(n, 0, Vec.filled<i64>(n, ui.engine.units(FACE_CELL)), Vec.filled<bool>(n, false), FACES_H, 80.0)
 }
+
+priv fn App.put_face(mut a: quasselglow.App, i: u64, mut cmds: ui.Cmds<quasselglow.Msg>) {
+    a.picking = false
+    let _ = a.draft.paste(quasselglow.face_in(i, a.taste.tone))
+    cmds.focus(draft_id())
+}
+
+/// The picker's search field.
+priv fn query_id() -> ui.Id { ui.Id.root().child("root").child("faces").child("place").child("box").child("tools").child("query") }
 
 /// The message field's place in the window, for the cursor.
 pub fn draft_id() -> ui.Id { ui.Id.root().child("root").child("window").child("composer").child("field").child("draft") }
@@ -260,10 +280,12 @@ pub fn App.wanted(a: quasselglow.App) -> Vec<str> {
         quasselglow.want(mut out, topic, quasselglow.find_emoji(topic))
     }
     if a.picking {
-        for i in 0..FACE_GROUPS { let f = FACES[FACE_STARTS[i]]; if !out.contains(f) { out.push(f.clone()) } }
+        let show: Vec<str> = []
+        for i in 0..FACE_GROUPS { show.push(quasselglow.face_in(FACE_STARTS[i], a.taste.tone)) }
+        for i in 0..6 { show.push(quasselglow.tone_face(i)) }
         let rows = a.faces.shown()
-        let first = FACE_STARTS[a.group]
-        for i in first + rows.first * FACE_COLUMNS..std.num.min(first + rows.end * FACE_COLUMNS, FACE_STARTS[a.group + 1]) { if !out.contains(FACES[i]) { out.push(FACES[i].clone()) } }
+        for i in rows.first * FACE_COLUMNS..std.num.min(rows.end * FACE_COLUMNS, a.found.len()) { show.push(quasselglow.face_in(a.found[i], a.taste.tone)) }
+        for f in show { if !out.contains(f) { out.push(f.clone()) } }
     }
     out
 }
@@ -699,10 +721,18 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .DropWheel(dy) => { let _ = a.drop_list.scroll_by(dy) }
         .DropPick(i) => a.choose(i)
         .DropEnter => a.choose(a.drop_at)
-        .Faces => { a.picking = !a.picking; a.show_group(a.group) }
-        .FaceGroup(i) => a.show_group(i)
+        .Faces => { a.picking = !a.picking; a.query = ui.TextField {}; a.show_group(a.group); if a.picking { cmds.focus(query_id()) } }
+        .FaceGroup(i) => { a.query = ui.TextField {}; a.show_group(i) }
         .FaceWheel(dy) => { let _ = a.faces.scroll_by(dy) }
-        .Face(i) => { a.picking = false; let _ = a.draft.paste(FACES[i]); cmds.focus(draft_id()) }
+        .Face(i) => a.put_face(i, mut cmds)
+        .Query(c) => {
+            let before = a.query.value.clone()
+            let _ = a.query.apply_change(c)
+            if a.query.value != before { a.show_group(a.group) }
+        }
+        // Only a search has a best answer; without one, Enter would put in whatever comes first.
+        .FaceFirst => { if !a.query.value.trim().is_empty() && !a.found.is_empty() { a.put_face(a.found[0], mut cmds) } }
+        .Tone(i) => { a.taste.tone = i; a.taste_rev += 1 }
         .Notify => { a.taste.notify = !a.taste.notify; a.taste_rev += 1 }
         .BufferMenu(id, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: id })
         .UserMenu(nick, x, y) => a.menu = .Some(quasselglow.Menu { x, y, buffer: a.current, nick: move nick })

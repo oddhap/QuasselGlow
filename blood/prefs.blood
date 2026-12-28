@@ -51,10 +51,12 @@ pub struct Taste {
     /// Empty follows the system.
     pub language: str = ""
     pub notify: bool = true
+    /// The emoji picker's skin tone, 1 the lightest and 5 the darkest; 0 for none.
+    pub tone: u64 = 0
 }
 
 pub fn Taste.to_text(t: quasselglow.Taste) -> str {
-    "theme=${quasselglow.theme_key(t.theme)}\nmode=${if t.dark { "dark" } else { "light" }}\nlanguage=${one_line(t.language)}\nnotify=${t.notify}\n"
+    "theme=${quasselglow.theme_key(t.theme)}\nmode=${if t.dark { "dark" } else { "light" }}\nlanguage=${one_line(t.language)}\nnotify=${t.notify}\nskin_tone=${t.tone}\n"
 }
 
 pub fn taste_of(text: str) -> quasselglow.Taste {
@@ -70,6 +72,7 @@ pub fn taste_of(text: str) -> quasselglow.Taste {
             "mode" => t.dark = value == "dark"
             "language" => t.language = move value
             "notify" => t.notify = value != "false"
+            "skin_tone" => t.tone = std.num.min(std.num.parse_u64(value) ?? 0, 5)
             _ => {}
         }
     }

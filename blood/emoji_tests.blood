@@ -59,3 +59,45 @@ test "the picker puts an emoji at the cursor" {
     let _ = a.draft.paste("😀")
     assert a.draft.value == "a😀b" && a.wanted().contains("😀")
 }
+
+priv fn best(query: str, norwegian: bool) -> str { let f = quasselglow.search_faces(query, norwegian); if f.is_empty() { "" } else { FACES[f[0]].clone() } }
+
+test "the search knows names and keywords, in English and Norwegian" {
+    assert best("birthday cake", false) == "🎂" && best("BIRTHDAY", false) == "🎂"
+    assert best("bløtkake", true) == "🎂" && best("bløtkake", false) == ""
+    assert best("Norge", true) == "🇳🇴" && best("norway", true) == "🇳🇴"
+    assert best("rødt hj", true) == "❤️" && best("  thumbs   up ", true) == "👍"
+    assert best("kake", true) == "🎂" && best(":-)", false) != ""
+    assert best("thumbs-up", false) == "👍" && best("øye", true) == best("ØYE", true)
+    assert quasselglow.search_faces("   ", true).is_empty() && best("xqzw", true) == "" && best("|", true) == ""
+}
+
+test "skin tones go to those that have them, as one emoji" {
+    let hand = quasselglow.search_faces("raised hand", false)[0]
+    assert quasselglow.face_in(hand, 0) == "✋" && quasselglow.face_in(hand, 1) == "✋🏻" && quasselglow.face_in(hand, 5) == "✋🏿"
+    assert quasselglow.face_in(0, 3) == "😀"
+    let toned: u64 = 0
+    for i in 0..FACES.len() {
+        let f = quasselglow.face_in(i, 4)
+        let c = quasselglow.find_emoji(f)
+        assert c.len() == 1 && c[0].to == f.len()
+        if f != FACES[i] { toned += 1 }
+    }
+    assert toned == TONED.len()
+}
+
+test "a search takes over the picker until a group is chosen" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(5)
+    a.picking = true
+    a.taste.tone = 2
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    for (q, some) in [("hand", true), ("xqzw", false), ("", true)] {
+        a.query.set(q)
+        a.show_group(1)
+        assert a.found.is_empty() != some
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    }
+    assert a.found.len() == FACE_STARTS[2] - FACE_STARTS[1] && a.wanted().contains("👋🏼")
+}
