@@ -509,6 +509,9 @@ priv fn draw_chat(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasse
     }
 }
 
+/// The user the open menu is for; empty when there is none.
+fn App.menu_nick(a: quasselglow.App) -> str { if a.menu is .Some(m) { m.nick.clone() } else { "" } }
+
 priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     v.col("people", ui.Box { w: .Fixed(a.users_w()), h: .Fill, style: v.style(ui.Style { radius: 22.0, ..card(k, 1.0, 1.0) }) }) { mut v =>
         let .Some(ix) = a.current_ix() else { head(a, k, mut v, a.t(W_USERS), 18.0, a.t(W_NONE_SELECTED), quasselglow.Found {}, a.t(W_HIDE)); return }
@@ -516,7 +519,10 @@ priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quass
         let below = if a.session.buffers[ix].info.kind != 2 { a.t(W_USERS_ONLY_FOR_CHANNELS) } else if n == 0 { a.t(W_NO_USERS_LOADED) } else { quasselglow.fill(a.t(W_USERS_COUNT_FORMAT), "${n}") }
         head(a, k, mut v, a.t(W_USERS), 18.0, fit(a, below, a.users_w() - 80.0 - a.widths.text(a.words[W_HIDE], true)), quasselglow.Found {}, a.t(W_HIDE))
         let at = a.people.shown()
-        let shape = v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 14.0, pad: ui.Insets.xy(12.0, 0.0) })
+        let base = ui.Style { bg: .Some(rgb(k.panel_muted)), border: .Some(rgb(k.edge)), border_w: 1.0, radius: 14.0, pad: ui.Insets.xy(12.0, 0.0) }
+        let idle = v.style(ui.Style { hover_bg: .Some(rgb(k.prefix)), hover_border: .Some(rgb(k.accent)), ..base })
+        // The one the open menu is for stays marked, as the pointer has moved on to the menu.
+        let picked = v.style(ui.Style { bg: .Some(rgb(k.sky)), border: .Some(rgb(k.accent)), ..base })
         let mark_ink = v.style(ink(k.accent, 14.0, FACE_BOLD))
         v.list("list", ui.Box { h: .Fixed(a.people_h()) }, at) { mut v =>
             for i in at.first..at.end {
@@ -524,7 +530,7 @@ priv fn draw_users(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quass
                 let nick = a.session.buffers[ix].users[i].nick.clone()
                 let mark = match quasselglow.session.rank(a.session.buffers[ix].users[i].modes) { 0 => "~", 1 => "&", 2 => "@", 3 => "%", 4 => "+", _ => "" }
                 v.col_ix(i, ui.Box { h: .Fixed(USER_H), pad: ui.Insets { left: 17.0, right: 17.0, top: 10.0, bottom: 0.0 } }) { mut v =>
-                    v.row("card", ui.Box { h: .Fixed(USER_H - 10.0), align: .Center, gap: 10.0, style: shape }) { mut v =>
+                    v.row("card", ui.Box { h: .Fixed(USER_H - 10.0), align: .Center, gap: 10.0, style: if a.menu_nick() == nick { picked } else { idle } }) { mut v =>
                         v.text_box("mark", mark, .Fixed(18.0), .Hug, mark_ink)
                         v.text("nick", fit(a, nick, a.users_w() - 92.0), v.style(ink(quasselglow.nick_color(quasselglow.nick_key(nick), k.dark), 14.0, FACE_SEMI)))
                     }

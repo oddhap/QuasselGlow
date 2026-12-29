@@ -148,3 +148,39 @@ test "the smallest window draws the overview and what opens from it, in every la
         assert w.slab.v.decl.len() > 100
     }
 }
+
+/// The state bits of the row painted at the point: hovered, pressed and the like.
+priv fn bits_at(w: ui.Scene<quasselglow.Msg>, x: f32, y: f32) -> u8 {
+    let bits: u8 = 0
+    for q in w.slab.out.quads { if q.at.h > 30.0 && q.at.h < 60.0 && x >= q.at.x && x < q.at.x + q.at.w && y >= q.at.y && y < q.at.y + q.at.h { bits = bits | q.state } }
+    bits
+}
+
+test "the user under the pointer lights up like a channel does, and no other" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(5)
+    let w = ui.Scene.open<quasselglow.Msg>(256, 1280.0, 820.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    let (x, first) = (a.w - 180.0, top_edge() + TOP_H + GAP + 1.0 + HEAD_H + 30.0)
+    let idle = bits_at(w, x, first)
+    for i in 0..3 {
+        w.input_with(mut a, .Move { x, y: first + i.to_f32() * USER_H }, { s, mut v => s.draw(mut v) }, { mut _s, move _m, move c => c })
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+        for j in 0..3 { assert (bits_at(w, x, first + j.to_f32() * USER_H) != idle) == (i == j) }
+    }
+    let lit = bits_at(w, x, first + 2.0 * USER_H)
+    let (left, row) = (100.0f32, top_edge() + TOP_H + GAP + 174.0)
+    w.input_with(mut a, .Move { x: left, y: row }, { s, mut v => s.draw(mut v) }, { mut _s, move _m, move c => c })
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+    assert bits_at(w, left, row) == lit && bits_at(w, x, first + 2.0 * USER_H) == idle
+}
+
+test "only a user's own menu marks a user" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    assert a.menu_nick() == ""
+    a.menu = .Some(quasselglow.Menu { x: 50.0, y: 300.0, buffer: 1 })
+    assert a.menu_nick() == ""
+    a.menu = .Some(quasselglow.Menu { x: 50.0, y: 300.0, buffer: 1, nick: "ola" })
+    assert a.menu_nick() == "ola"
+}
