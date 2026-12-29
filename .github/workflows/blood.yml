@@ -38,13 +38,14 @@ jobs:
           echo "BLOOD_CPU=generic" >> "$GITHUB_ENV"
       - name: OpenSSL (macOS)
         if: runner.os == 'macOS'
-        run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3; packaging/macos.sh vendor
+        run: brew list openssl@4 >/dev/null 2>&1 || brew install openssl@4; packaging/macos.sh vendor
       - name: Blood compiler
         run: |
           packaging/toolchain.sh "$RUNNER_TEMP/tools" > "$RUNNER_TEMP/env"
           cat "$RUNNER_TEMP/env" >> "$GITHUB_ENV"
           sed -n 's/^BLOOD_HOME_DIR=//p' "$RUNNER_TEMP/env" >> "$GITHUB_PATH"
-      - run: blood pkg fetch
+      # The compiler is the newest one, so its packages have to follow it.
+      - run: blood pkg update
       - run: blood check
       - name: Test and build
         run: |

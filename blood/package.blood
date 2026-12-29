@@ -3,7 +3,6 @@ Package {
     name: "quasselglow"
     version: "0.4.0"
     entry: "quasselglow.main"
-    toolchain: "0.0.25"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

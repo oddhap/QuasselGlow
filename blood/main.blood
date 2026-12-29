@@ -933,7 +933,7 @@ pub fn main() -> u8 {
         while r.next(mut a, { s, mut sh =>
             let calling = s.session.calling()
             sh.window_with(.Main, if calling > 0 { "(${calling}) Quassel Glow" } else { "Quassel Glow" }, ui.app.WindowSpec {
-                kind: .Standard { initial_size: ui.app.Size.new(1280.0, 820.0), min: .Some(ui.app.Size.new(920.0, 620.0)) }
+                kind: .Standard { initial_size: ui.Size.new(1280.0, 820.0), min: .Some(ui.Size.new(920.0, 620.0)) }
                 theme: if s.taste.dark { .Dark } else { .Light }
             })
             sh.on_change { i => .Resized(i) }
@@ -942,7 +942,7 @@ pub fn main() -> u8 {
             for t in s.talks {
                 let id = t.id
                 sh.window_with(.Talk(id), "DCC · ${t.offer.nick}", ui.app.WindowSpec {
-                    kind: .Standard { initial_size: ui.app.Size.new(860.0, 620.0), min: .Some(ui.app.Size.new(420.0, 300.0)) }
+                    kind: .Standard { initial_size: ui.Size.new(860.0, 620.0), min: .Some(ui.Size.new(420.0, 300.0)) }
                     theme: if s.taste.dark { .Dark } else { .Light }
                 })
                 sh.on_change { i => .TalkSized(id, i) }

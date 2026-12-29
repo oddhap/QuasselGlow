@@ -3,7 +3,7 @@
 # macos.sh pack:   packs build/quasselglow as Quassel Glow.app in a .dmg in dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ssl="$(brew --prefix openssl@3)"
+ssl="$(brew --prefix openssl@4)"
 if [ "$1" = vendor ]; then
     rm -rf vendor/openssl; mkdir -p vendor/openssl/lib
     # Only the static ones, so the linker has no other choice.
@@ -31,3 +31,5 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ln -s /Applications build/dmg/Applications
 hdiutil create -quiet -ov -volname "Quassel Glow" -srcfolder build/dmg -format UDZO "dist/quasselglow-blood-$version-macos-arm64.dmg"
+# Blood refuses to load a package with links in it, so the next build would stop at this one.
+rm build/dmg/Applications
