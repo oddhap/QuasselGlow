@@ -30,12 +30,16 @@ Settings:
 
 ## Install
 
-There is no published release of this client yet. The downloads under [Releases](https://github.com/oddhap/QuasselGlow/releases), up to v0.3.4, are the earlier C# client. Until then, build it yourself as described below, or run the **Blood client** workflow in GitHub Actions and fetch the packages from the run's artifacts.
+Download the package for your system from the [latest release](https://github.com/oddhap/QuasselGlow/releases/latest):
 
 | System | Package |
 | --- | --- |
-| macOS 15 or newer, Apple silicon | `.dmg` |
-| Linux, x64 and arm64 | `.deb` and `.tar.gz` |
+| macOS 15 or newer, Apple silicon | `quasselglow-blood-VERSION-macos-arm64.dmg` |
+| Debian and Ubuntu, x64 | `quasselglow-blood-VERSION-linux-amd64.deb` |
+| Debian and Ubuntu, arm64 | `quasselglow-blood-VERSION-linux-arm64.deb` |
+| Other Linux | the `.tar.gz` for the same processor |
+
+The Linux packages are built on Ubuntu 24.04, and may not start on systems older than that. On macOS, drag the app to Applications. On Debian and Ubuntu, install the package with `sudo apt install ./FILE.deb`.
 
 Windows is not supported. The macOS app is not notarized by Apple, so macOS may ask you to confirm it under **System Settings → Privacy & Security** the first time.
 
