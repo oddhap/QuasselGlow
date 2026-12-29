@@ -742,10 +742,12 @@ priv fn choice(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str, l
 priv fn draw_secret(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     let dots = ""
     for _c in a.secret.chars() { dots.push("•") }
-    if a.secret_focused { dots.push("|") }
-    let empty = dots.is_empty()
+    let empty = dots.is_empty() && !a.secret_focused
     v.row("pass", ui.Box { h: .Fixed(36.0), align: .Center, style: v.style(ui.Style { border: .Some(rgb(if a.secret_focused { k.accent } else { k.edge })), ..input(k, false) }) }) { mut v =>
-        v.text("dots", if empty { a.t(W_PASSWORD) } else { dots }, v.style(ink(if empty { k.ink_soft } else { k.ink }, 14.0, FACE_TEXT)))
+        if empty { v.text("hint", a.t(W_PASSWORD), v.style(ink(k.ink_soft, 14.0, FACE_TEXT))) }
+        if !dots.is_empty() { v.text("dots", dots, v.style(ink(k.ink, 14.0, FACE_TEXT))) }
+        // Not a "|" after the dots: Inter lifts the dots nearest to one.
+        if a.secret_focused { v.rect("caret", ui.Box { w: .Fixed(1.0), h: .Fixed(17.0), style: v.style(ui.Style { bg: .Some(rgb(k.ink)) }) }) }
     }
     v.on_input { move e =>
         match move e.kind {
