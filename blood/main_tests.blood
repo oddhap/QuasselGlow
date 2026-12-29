@@ -110,3 +110,41 @@ test "the lists open at the choice, move within their ends and choose" {
     assert a.taste.dark && a.taste.theme == 4 && a.taste_rev == 3
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
 }
+
+test "a low window hands the room of the top cards to the chat, and a taller one gives it back" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(50)
+    assert !a.low()
+    a.h = 819.0
+    let full = a.log_h()
+    a.fit_space()
+    assert a.low() && a.log.view == full && full > 400.0
+    a.overview_open = true
+    a.taste.saving = true
+    a.h = 1000.0
+    a.fit_space()
+    assert a.low() && a.overview_open
+    a.taste.saving = false
+    a.fit_space()
+    assert !a.low() && !a.overview_open && a.log.view == a.log_h()
+}
+
+test "the smallest window draws the overview and what opens from it, in every language" {
+    let a = quasselglow.App.new("", "4242", "", 0)
+    a.demo(20)
+    a.w = 920.0
+    a.h = 620.0
+    a.fit_space()
+    let w = ui.Scene.open<quasselglow.Msg>(256, 920.0, 620.0)
+    let sh = ui.FakeShell {}
+    for i in 0..LANGUAGE_COUNT {
+        a.set_language(i)
+        a.overview_open = true
+        a.settings_open = i % 3 == 1
+        a.edit_open = i % 3 == 2
+        if a.settings_open { a.open_drop(.Language) } else { a.drop = .None }
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, { s, mut v => s.draw(mut v) })
+        assert w.slab.v.decl.len() > 100
+    }
+}

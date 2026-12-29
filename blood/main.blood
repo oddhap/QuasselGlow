@@ -63,6 +63,9 @@ pub enum Msg {
     Users
     Settings
     Edit
+    /// Opens or closes the overview, which holds the top cards when space is short.
+    Overview
+    Saving
     Dismiss
     /// Opens a drop-down list, moves in it, chooses a row, or the row the keyboard is at.
     Drop(quasselglow.Pick)
@@ -164,6 +167,7 @@ pub struct App {
     pub cell: f32 = 8.43
     pub show_users: bool = true
     pub settings_open: bool = false
+    pub overview_open: bool = false
     /// The open drop-down list, the row the keyboard is at, and how far it is scrolled.
     pub drop: Option<quasselglow.Pick> = .None
     pub drop_at: u64 = 0
@@ -307,6 +311,14 @@ fn App.relayout(mut a: quasselglow.App) {
         }
         .None => a.log = quasselglow.Log.empty(room, view)
     }
+}
+
+/// Lays the window out for the room there is now, with or without the top cards.
+fn App.fit_space(mut a: quasselglow.App) {
+    // An open list was measured for where it was.
+    a.drop = .None
+    if !a.low() { a.overview_open = false }
+    a.relayout()
 }
 
 /// Makes the user list anew when it is for another buffer, or people came or went.
@@ -725,7 +737,9 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
         .Users => { a.show_users = !a.show_users; a.relayout() }
         .Settings => { a.settings_open = !a.settings_open; a.edit_open = false; a.drop = .None }
         .Edit => { a.edit_open = !a.edit_open; a.settings_open = false }
-        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else if a.picking { a.picking = false; cmds.focus(draft_id()) } else if a.drop is .Some(_) { a.drop = .None } else { a.settings_open = false; a.edit_open = false } }
+        .Dismiss => { if a.menu is .Some(_) { a.menu = .None } else if a.picking { a.picking = false; cmds.focus(draft_id()) } else if a.drop is .Some(_) { a.drop = .None } else if a.settings_open || a.edit_open { a.settings_open = false; a.edit_open = false } else { a.overview_open = false } }
+        .Overview => { a.overview_open = a.low() && !a.overview_open; a.settings_open = false; a.edit_open = false }
+        .Saving => { a.taste.saving = !a.taste.saving; a.taste_rev += 1; a.fit_space() }
         .Drop(pick) => a.open_drop(pick)
         .DropMove(by) => a.move_drop(by)
         .DropWheel(dy) => { let _ = a.drop_list.scroll_by(dy) }
@@ -781,7 +795,7 @@ pub fn App.on(mut a: quasselglow.App, move msg: quasselglow.Msg, mut cmds: ui.Cm
             if i.w > 0.0 && i.h > 0.0 && (i.w != a.w || i.h != a.h) {
                 a.w = i.w
                 a.h = i.h
-                a.relayout()
+                a.fit_space()
             }
         }
     }

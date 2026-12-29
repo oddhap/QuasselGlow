@@ -14,6 +14,9 @@ pub fn talk_edge() -> f32 { if quasselglow.on_mac() { MAC_BAR } else { 16.0 } }
 
 const GAP: f32 = 14.0
 const TOP_H: f32 = 124.0
+/// A window lower than this keeps the top cards in the overview, as in the C# app.
+const LOW_H: f32 = 820.0
+priv const OVERVIEW_W: f32 = 760.0
 const HEAD_H: f32 = 76.0
 const COMPOSER_H: f32 = 76.0
 const USERS_W: f32 = 266.0
@@ -35,8 +38,17 @@ fn App.connect_w(a: quasselglow.App) -> f32 {
     std.num.min(std.num.max(112.0 + a.widths.text(a.words[W_EDIT], true) + button + words, 356.0), std.num.max(most, 356.0))
 }
 
+/// Whether space is short, or the user wants it saved: the top cards are then in the overview.
+pub fn App.low(a: quasselglow.App) -> bool { a.taste.saving || a.h < LOW_H }
+
 /// Height of the row that holds networks, chat and users.
-fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - top_edge() - EDGE - TOP_H - COMPOSER_H - GAP * 2.0, 120.0) }
+fn App.body_h(a: quasselglow.App) -> f32 { std.num.max(a.h - top_edge() - EDGE - COMPOSER_H - GAP - (if a.low() { 0.0 } else { TOP_H + GAP }), 120.0) }
+
+/// Where a panel over the window begins: under the top cards when they are there.
+fn App.panel_top(a: quasselglow.App) -> f32 { top_edge() + (if a.low() { 0.0 } else { TOP_H + 4.0 }) }
+
+/// The left side of a panel `width` wide: at `usual`, or in the middle when there is no card to put it under.
+fn App.panel_left(a: quasselglow.App, width: f32, usual: f32) -> f32 { if a.low() { (a.w - width) / 2.0 } else { usual } }
 
 fn App.log_h(a: quasselglow.App) -> f32 { a.body_h() - HEAD_H - 10.0 }
 
@@ -104,36 +116,45 @@ priv fn two_lines(k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, key: str
 priv fn draw_top(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
     let side = a.side_w()
     v.row("top", ui.Box { h: .Fixed(TOP_H), gap: GAP }) { mut v =>
-        v.col("brand", ui.Box { w: .Fixed(side), h: .Fill, justify: .SpaceBetween, style: v.style(card(k, 18.0, 13.0)) }) { mut v =>
-            v.col("name", ui.Box { h: .Fixed(48.0) }) { mut v =>
-                v.text_box("quassel", "Quassel", .Fill, .Fixed(28.0), v.style(ink(k.ink, 26.0, FACE_BOLD)))
-                v.text_box("glow", "Glow", .Fill, .Fixed(20.0), v.style(ink(k.accent, 19.0, FACE_SEMI)))
-            }
-            v.row("theme", ui.Box { align: .Center }) { mut v =>
-                two_lines(k, mut v, "words", a.t(W_THEME_LABEL), fit(a, a.theme_text(), side - 72.0 - a.widths.text(a.words[W_SETTINGS], true)))
-                v.button_styled("settings", a.t(W_SETTINGS), v.style(pill(k)), .Settings)
-            }
-        }
-        draw_status(a, k, mut v)
-        draw_connection(a, k, mut v)
+        draw_brand(a, k, mut v, side)
+        draw_status(a, k, mut v, a.w - EDGE * 2.0 - side - a.connect_w() - GAP * 2.0, TOP_H)
+        draw_connection(a, k, mut v, a.connect_w())
     }
 }
 
-priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    let room = a.w - EDGE * 2.0 - a.side_w() - a.connect_w() - GAP * 2.0 - 62.0
+priv fn draw_brand(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, side: f32) {
+    v.col("brand", ui.Box { w: .Fixed(side), h: .Fixed(TOP_H), justify: .SpaceBetween, style: v.style(card(k, 18.0, 13.0)) }) { mut v =>
+        v.col("name", ui.Box { h: .Fixed(48.0) }) { mut v =>
+            v.text_box("quassel", "Quassel", .Fill, .Fixed(28.0), v.style(ink(k.ink, 26.0, FACE_BOLD)))
+            v.text_box("glow", "Glow", .Fill, .Fixed(20.0), v.style(ink(k.accent, 19.0, FACE_SEMI)))
+        }
+        v.row("theme", ui.Box { align: .Center }) { mut v =>
+            two_lines(k, mut v, "words", a.t(W_THEME_LABEL), fit(a, a.theme_text(), side - 72.0 - a.widths.text(a.words[W_SETTINGS], true)))
+            v.button_styled("settings", a.t(W_SETTINGS), v.style(pill(k)), .Settings)
+        }
+    }
+}
+
+/// What the connection is doing, or where it goes.
+priv fn App.status_detail(a: quasselglow.App) -> str {
+    let host = a.host.value.trim()
+    if a.session.phase == .Failed { a.notice.clone() } else if !a.warning.is_empty() { a.warning.clone() } else if host.is_empty() { a.t(W_STATUS_READY_TO_CONNECT_DETAIL) } else if a.user.value.is_empty() { "${host}:${a.port.value}" } else { quasselglow.fill(a.t(W_CONNECTION_SUMMARY_WITH_IDENTITY), "${host}:${a.port.value}", a.user.value) }
+}
+
+priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, w: f32, h: f32) {
+    let room = w - 62.0
     let (title, dot) = if a.session.phase == .Ready { (a.t(W_STATUS_CONNECTED), 0x0F8C63u32) }
         else if a.retrying { (a.t(W_STATUS_RECONNECTING), 0x0F766Eu32) }
         else if a.link != 0 { (a.t(W_STATUS_CONNECTING), 0x0F766Eu32) }
         else if a.session.phase == .Failed { (a.t(W_STATUS_CONNECTION_ERROR), 0xC2410Cu32) }
         else { (a.t(W_STATUS_DISCONNECTED), 0x64748Bu32) }
-    let host = a.host.value.trim()
-    let detail = if a.session.phase == .Failed { a.notice.clone() } else if !a.warning.is_empty() { a.warning.clone() } else if host.is_empty() { a.t(W_STATUS_READY_TO_CONNECT_DETAIL) } else if a.user.value.is_empty() { "${host}:${a.port.value}" } else { quasselglow.fill(a.t(W_CONNECTION_SUMMARY_WITH_IDENTITY), "${host}:${a.port.value}", a.user.value) }
+    let detail = a.status_detail()
     let network = a.t(W_NO_NETWORK_SELECTED)
     if a.current_ix() is .Some(ix) {
         if a.session.network_at(a.session.buffers[ix].info.network) is .Some(n) { network = a.session.networks[n].name.clone() }
     }
     let wide = room > 380.0
-    v.row("status", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(card(k, 18.0, 14.0)) }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(h), align: .Center, gap: 12.0, style: v.style(card(k, 18.0, 14.0)) }) { mut v =>
         v.rect("dot", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(rgb(dot)), radius: 6.0 }) })
         two_lines(k, mut v, "words", title, fit(a, detail, if wide { room - 180.0 } else { room }))
         if wide {
@@ -144,11 +165,11 @@ priv fn draw_status(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quas
     }
 }
 
-priv fn draw_connection(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+priv fn draw_connection(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, w: f32) {
     let summary = a.connection_text()
     let live = a.link != 0 || a.retrying || a.session.phase == .Ready
-    let room = a.connect_w() - 34.0 - 74.0 - a.widths.text(a.words[W_EDIT], true) - a.widths.text(a.words[if live { W_DISCONNECT } else { W_CONNECT }], true)
-    v.col("connection", ui.Box { w: .Fixed(a.connect_w()), h: .Fill, gap: 12.0, style: v.style(card(k, 16.0, 14.0)) }) { mut v =>
+    let room = w - 34.0 - 74.0 - a.widths.text(a.words[W_EDIT], true) - a.widths.text(a.words[if live { W_DISCONNECT } else { W_CONNECT }], true)
+    v.col("connection", ui.Box { w: .Fixed(w), h: .Fixed(TOP_H), gap: 12.0, style: v.style(card(k, 16.0, 14.0)) }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
             two_lines(k, mut v, "words", fit(a, a.words[W_CONNECTION], room), fit(a, summary, room * 1.06))
             v.button_styled("edit", a.t(W_EDIT), v.style(pill(k)), .Edit)
@@ -177,7 +198,13 @@ priv fn draw_networks(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
     let picked = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(rgb(k.accent)), bg: .Some(rgb(k.sky)) })
     let hot = v.style(ui.Style { pad: ui.Insets.xy(10.0, 7.0), radius: 12.0, border_w: 1.0, border: .Some(ui.Color.clear()), bg: .Some(rgb(k.sand)) })
     v.col("networks", ui.Box { w: .Fixed(side), h: .Fill, gap: 14.0, style: v.style(card(k, 16.0, 16.0)) }) { mut v =>
-        v.text("title", a.t(W_NETWORK), v.style(ink(k.ink, 16.0, FACE_SEMI)))
+        let title = v.style(ink(k.ink, 16.0, FACE_SEMI))
+        if a.low() {
+            v.row("head", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                v.text("title", fit(a, a.words[W_NETWORK], side - 80.0 - a.widths.text(a.words[W_OVERVIEW], true)), title)
+                v.button_styled("overview", a.t(W_OVERVIEW), v.style(pill(k)), .Overview)
+            }
+        } else { v.text("title", a.t(W_NETWORK), title) }
         v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             for n in a.session.networks {
                 v.col("n${n.id}", ui.Box { gap: 10.0, style: v.style(ui.Style { bg: .Some(rgb(k.panel_muted)), ..card(k, 12.0, 12.0) }) }) { mut v =>
@@ -546,14 +573,14 @@ priv fn draw_composer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
 
 priv const DRAWER_HEAD: f32 = 44.0
 
-/// A panel over the window, `left` or `right` aligned under the top cards; a click outside closes it.
+/// A panel over the window, `left` points in and under the top cards if they are there; a click outside closes it.
 priv fn drawer(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>, left: f32, width: f32, title: str, below: str, body: |mut ui.View<quasselglow.Msg>| -> ()) {
     v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x0F172A, if k.dark { 0.45 } else { 0.18 })) }) }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
         v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
         v.on_click(.Dismiss)
         v.decorative()
-        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: top_edge() + TOP_H + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("place", ui.Box { h: .Hug, pad: ui.Insets { left, top: a.panel_top(), right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("panel", ui.Box { w: .Fixed(width), gap: 14.0, style: v.style(ui.Style { overlay: true, radius: 22.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, clip_children: false, ..card(k, 18.0, 18.0) }) }) { mut v =>
                 v.row("head", ui.Box { h: .Fixed(DRAWER_HEAD), align: .Center, gap: 10.0 }) { mut v =>
                     v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -586,9 +613,9 @@ priv const MODE_W: f32 = 132.0
 /// Where a drop-down is in the window, and how wide.
 priv fn App.drop_place(a: quasselglow.App, pick: quasselglow.Pick) -> (f32, f32, f32) {
     let label = std.num.max(a.widths.text(a.words[W_THEME_LABEL], true), a.widths.text(a.words[W_LANGUAGE_LABEL], true)) + 14.0
-    let left = EDGE + 19.0 + label
+    let left = a.panel_left(SETTINGS_W, EDGE) + 19.0 + label
     let room = SETTINGS_W - 38.0 - label
-    let top = top_edge() + TOP_H + 4.0 + 19.0 + DRAWER_HEAD + 14.0
+    let top = a.panel_top() + 19.0 + DRAWER_HEAD + 14.0
     match pick {
         .Theme => (left, top, room - MODE_W - 12.0)
         .Mode => (left + room - MODE_W, top, MODE_W)
@@ -681,21 +708,23 @@ priv fn draw_drop_list(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<q
 }
 
 priv fn draw_settings(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    drawer(a, k, mut v, EDGE, SETTINGS_W, a.t(W_SETTINGS), a.theme_text()) { mut v =>
+    let edge = a.panel_left(SETTINGS_W, EDGE)
+    drawer(a, k, mut v, edge, SETTINGS_W, a.t(W_SETTINGS), a.theme_text()) { mut v =>
         let soft = v.style(ink(k.ink_soft, 14.0, FACE_TEXT))
         v.col("lists", ui.Box { gap: 10.0 }) { mut v =>
             v.row("look", ui.Box { h: .Fixed(DROP_H), align: .Center, gap: 12.0 }) { mut v =>
                 let (left, _y, _w) = a.drop_place(.Theme)
-                v.text_box("name", a.t(W_THEME_LABEL), .Fixed(left - EDGE - 31.0), .Hug, soft)
+                v.text_box("name", a.t(W_THEME_LABEL), .Fixed(left - edge - 31.0), .Hug, soft)
                 draw_drop(a, k, mut v, "theme", .Theme)
                 draw_drop(a, k, mut v, "mode", .Mode)
             }
             v.row("speech", ui.Box { h: .Fixed(DROP_H), align: .Center, gap: 12.0 }) { mut v =>
                 let (left, _y, _w) = a.drop_place(.Language)
-                v.text_box("name", a.t(W_LANGUAGE_LABEL), .Fixed(left - EDGE - 31.0), .Hug, soft)
+                v.text_box("name", a.t(W_LANGUAGE_LABEL), .Fixed(left - edge - 31.0), .Hug, soft)
                 draw_drop(a, k, mut v, "language", .Language)
             }
         }
+        choice(k, mut v, "saving", a.t(W_USE_SPACE_SAVING_LAYOUT), a.taste.saving, .Saving)
         v.col("notes", ui.Box { gap: 8.0 }) { mut v =>
             v.text("title", a.t(W_NOTIFICATIONS), soft)
             choice(k, mut v, "notify", a.t(W_NOTIFY_HINT), a.taste.notify, .Notify)
@@ -703,8 +732,19 @@ priv fn draw_settings(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<qu
     }
 }
 
+/// The top cards, one under another, when there is no room for them in the window.
+priv fn draw_overview(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
+    let width = std.num.min(a.w - 2.0 * EDGE, OVERVIEW_W)
+    let w = width - 36.0
+    drawer(a, k, mut v, a.panel_left(width, EDGE), width, a.t(W_OVERVIEW), fit(a, a.status_detail(), w - 60.0 - a.widths.text(a.words[W_CLOSE], true))) { mut v =>
+        draw_brand(a, k, mut v, w)
+        draw_status(a, k, mut v, w, 76.0)
+        draw_connection(a, k, mut v, w)
+    }
+}
+
 priv fn draw_editor(a: quasselglow.App, k: quasselglow.Look, mut v: ui.View<quasselglow.Msg>) {
-    drawer(a, k, mut v, a.w - EDGE - 500.0, 500.0, a.t(W_EDIT_CONNECTION), fit(a, a.words[W_CONNECTION_EDITOR_SUBTITLE], 420.0 - a.widths.text(a.words[W_CLOSE], true))) { mut v =>
+    drawer(a, k, mut v, a.panel_left(500.0, a.w - EDGE - 500.0), 500.0, a.t(W_EDIT_CONNECTION), fit(a, a.words[W_CONNECTION_EDITOR_SUBTITLE], 420.0 - a.widths.text(a.words[W_CLOSE], true))) { mut v =>
         v.row("where", ui.Box { gap: 10.0 }) { mut v =>
             v.text_field("host", a.t(W_HOST), a.host, ui.FieldSpec { h: .Fixed(36.0), style: v.style(input(k, a.host.value.is_empty())) }, { move c => .Host(move c) })
             v.on_key(.Enter, ui.Mods {}, .Connect)
@@ -770,7 +810,7 @@ pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
     let k = quasselglow.look(a.taste.theme, a.taste.dark)
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(k.shell)) }) }) { mut v =>
         v.col("window", ui.Box { h: .Fill, gap: GAP, pad: ui.Insets { left: EDGE, top: top_edge(), right: EDGE, bottom: EDGE } }) { mut v =>
-            draw_top(a, k, mut v)
+            if !a.low() { draw_top(a, k, mut v) }
             v.row("body", ui.Box { h: .Fixed(a.body_h()), gap: GAP }) { mut v =>
                 draw_networks(a, k, mut v)
                 draw_chat(a, k, mut v)
@@ -778,6 +818,8 @@ pub fn App.draw(a: quasselglow.App, mut v: ui.View<quasselglow.Msg>) {
             }
             draw_composer(a, k, mut v)
         }
+        // Settings and the connection take its place, and give it back when they close.
+        if a.overview_open && !a.settings_open && !a.edit_open { draw_overview(a, k, mut v) }
         if a.settings_open {
             draw_settings(a, k, mut v)
             if a.drop is .Some(pick) { draw_drop_list(a, k, mut v, pick) }

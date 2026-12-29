@@ -18,10 +18,10 @@ test "a damaged file gives the defaults" {
 }
 
 test "the look comes back as it was, also from the first version's file" {
-    let t = quasselglow.taste_of(quasselglow.Taste { theme: 7, dark: true, language: "nb", notify: false }.to_text())
-    assert t.theme == 7 && t.dark && t.language == "nb" && !t.notify
+    let t = quasselglow.taste_of(quasselglow.Taste { theme: 7, dark: true, language: "nb", notify: false, saving: true }.to_text())
+    assert t.theme == 7 && t.dark && t.language == "nb" && !t.notify && t.saving
     let old = quasselglow.taste_of("dark")
-    assert old.dark && old.theme == 0 && old.notify && old.language == ""
+    assert old.dark && old.theme == 0 && old.notify && !old.saving && old.language == ""
     assert quasselglow.taste_of("theme=gone\n").theme == 0
 }
 

@@ -37,6 +37,7 @@ string[] keys =
     "SessionSummaryFormat", "InsecureTls", "Tls", "NetworkDisconnected", "StatusDisconnected", "StatusConnecting", "StatusConnected",
     "StatusReconnecting", "StatusDisconnectedByCore", "StatusConnectionError", "HostCannotBeEmpty", "PortRangeError",
     "DccAccept", "DccDecline", "DccOfferHint", "DccConnecting", "DccConnected", "DccDisconnected", "DccFailed", "DccSendFailed", "DccDisconnect", "DccInput",
+    "UseSpaceSavingLayout", "Overview",
     .. themes.Select(AppThemeCatalog.GetThemeDisplayKey)
 ];
 
