@@ -1,4 +1,4 @@
-/// The colour themes. Written by tools/catalog from the C# app's AppThemeCatalog; do not edit.
+/// The colour themes. Written by tools/catalog from its AppThemeCatalog; do not edit.
 namespace quasselglow
 
 pub const THEME_COUNT: u64 = 21

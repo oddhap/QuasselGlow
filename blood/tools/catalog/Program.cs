@@ -11,7 +11,7 @@ string Quote(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace(
 
 // The wallpaper theme reads the wallpaper on macOS only, so it has no place in this client.
 var themes = AppThemeCatalog.ThemeKeys.Where(k => k != AppThemeCatalog.DynamicWallpaperThemeKey).ToArray();
-var o = new StringBuilder("/// The colour themes. Written by tools/catalog from the C# app's AppThemeCatalog; do not edit.\nnamespace quasselglow\n\n");
+var o = new StringBuilder("/// The colour themes. Written by tools/catalog from its AppThemeCatalog; do not edit.\nnamespace quasselglow\n\n");
 o.Append($"pub const THEME_COUNT: u64 = {themes.Length}\n\npub fn theme_key(theme: u64) -> str {{\n    match theme {{\n");
 for (var i = 1; i < themes.Length; i++) o.Append($"        {i} => \"{themes[i]}\"\n");
 o.Append($"        _ => \"{themes[0]}\"\n    }}\n}}\n\n/// The name of a theme, as an index into the words.\npub fn theme_word(theme: u64) -> u64 {{\n    match theme {{\n");
@@ -61,7 +61,7 @@ var extra = new (string Key, Dictionary<string, string> Texts)[]
 };
 string Extra(Dictionary<string, string> t, string code) => t.GetValueOrDefault(code) ?? t["en"];
 
-o = new StringBuilder("/// Every text the window shows, by language. Written by tools/catalog from the C# app's\n/// UiTextCatalog; do not edit.\nnamespace quasselglow\n\n");
+o = new StringBuilder("/// Every text the window shows, by language. Written by tools/catalog from its\n/// UiTextCatalog; do not edit.\nnamespace quasselglow\n\n");
 var at = 0;
 foreach (var k in keys.Concat(extra.Select(e => e.Key))) o.Append($"pub const {Name(k)}: u64 = {at++}\n");
 var languages = text.SupportedLanguages;

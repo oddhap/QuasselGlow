@@ -1,4 +1,4 @@
-/// Every text the window shows, by language. Written by tools/catalog from the C# app's
+/// Every text the window shows, by language. Written by tools/catalog from its
 /// UiTextCatalog; do not edit.
 namespace quasselglow
 

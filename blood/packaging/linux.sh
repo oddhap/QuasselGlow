@@ -12,7 +12,7 @@ install -Dm644 "$WGPU_DIR/lib/libwgpu_native.so" "$root/usr/lib/$app/libwgpu_nat
 strip --strip-unneeded "$root/usr/lib/$app/libwgpu_native.so"
 install -Dm644 "packaging/$app.desktop" "$root/usr/share/applications/$app.desktop"
 for size in 16 32 48 64 128 256 512; do
-    install -Dm644 "../src/QuasselGlow/Assets/Icons/icon_$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/$app.png"
+    install -Dm644 "../assets/icons/icon_$size.png" "$root/usr/share/icons/hicolor/${size}x$size/apps/$app.png"
 done
 install -Dm644 ../LICENSE "$root/usr/share/doc/$app/copyright"
 install -Dm644 packaging/wgpu-native-LICENSE "$root/usr/share/doc/$app/wgpu-native-LICENSE"

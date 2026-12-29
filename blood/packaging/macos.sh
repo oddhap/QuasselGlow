@@ -15,7 +15,7 @@ version="$(sed -n 's/^    version: "\(.*\)"$/\1/p' package.blood)"
 app="build/dmg/Quassel Glow.app"; rm -rf build/dmg; mkdir -p dist "$app/Contents/MacOS" "$app/Contents/Resources/Fonts" "$app/Contents/Resources/Licenses"
 cp build/quasselglow "$app/Contents/MacOS/quasselglow"
 if otool -L "$app/Contents/MacOS/quasselglow" | tail -n +2 | grep -vE '^\s(/usr/lib/|/System/)'; then echo "links to something macOS does not have" >&2; exit 1; fi
-cp ../src/QuasselGlow/Assets/Icons/QuasselGlow.icns "$app/Contents/Resources/"
+cp ../assets/icons/QuasselGlow.icns "$app/Contents/Resources/"
 cp ../LICENSE "$app/Contents/Resources/Licenses/QuasselGlow.txt"
 cp "$ssl"/LICENSE* "$app/Contents/Resources/Licenses/OpenSSL.txt"
 # The chat's typeface, which macOS does not come with.

@@ -2,6 +2,8 @@
 
 QuasselGlow is a desktop client for people who use a Quassel core as their IRC home base. This context defines the product language around dependable everyday chat use.
 
+The message cache and the wallpaper-matched appearance described here belong to the archived C# client; the current client has neither.
+
 ## Language
 
 **Daily-driver reliability**:
