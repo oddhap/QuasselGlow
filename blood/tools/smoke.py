@@ -40,7 +40,9 @@ ok = False
 try:
     time.sleep(5)
     if not mac:
-        window = sp.run(["xdotool", "search", "--name", "Quassel Glow"], capture_output=True, text=True, env=env).stdout.split()[0]
+        # A window that is not shown yet cannot be given focus, and a slow machine may need longer.
+        window = sp.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Quassel Glow"], capture_output=True, text=True, env=env, timeout=40).stdout.split()[0]
+        time.sleep(1)
         run("xdotool", "windowfocus", window)
         for x, y, text in ((880, 239, "127.0.0.1"), (1200, 239, port), (860, 289, "test"), (1120, 289, "test")):
             click(x, y); run("xdotool", "key", "ctrl+a"); run("xdotool", "type", text)
